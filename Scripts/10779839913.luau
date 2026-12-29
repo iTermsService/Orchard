@@ -6,7 +6,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
-local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local ROOT =
@@ -26,8 +25,7 @@ local WeeklyQuestsConfig = require(Configs:WaitForChild("WeeklyQuests"))
 local Client = ReplicatedStorage:WaitForChild("Client")
 local Controllers = Client:WaitForChild("Controllers")
 local Interface = Client:WaitForChild("Game"):WaitForChild("Interface")
-local AutoRejoinControllerModule = Controllers:WaitForChild("AutoRejoinController")
-local AutoRejoinController = require(AutoRejoinControllerModule)
+local AutoRejoinController = require(Controllers:WaitForChild("AutoRejoinController"))
 local TrainingGuideController = require(Controllers:WaitForChild("TrainingGuideController"))
 local BattlePass = require(Interface:WaitForChild("BattlePass"))
 local CategoryModule = require(Interface:WaitForChild("CategoryModule"))
@@ -2318,105 +2316,27 @@ Library:Spawn(function()
 end)
 
 Library:Spawn(function()
-	local fakeInput = { UserInputType = Enum.UserInputType.MouseMovement }
-	local resetActivity: (() -> ())? = nil
-
-	local function HasConstants(fn: any, ...: string): boolean
-		if not debug or type(debug.getconstants) ~= "function" then
-			return false
-		end
-
-		local ok, constants = pcall(debug.getconstants, fn)
-		if not ok or type(constants) ~= "table" then
-			return false
-		end
-
-		for i = 1, select("#", ...) do
-			local target = select(i, ...)
-			if not table.find(constants, target) then
-				return false
-			end
-		end
-		return true
+	local ping = debug.getupvalue(AutoRejoinController.Start, 3)
+	if ping == nil or isfunctionhooked(ping) then
+		return
 	end
 
-	local function GetFunctionName(fn: any): string?
-		if not debug or type(debug.info) ~= "function" then
-			return nil
+	local original
+	original = hookfunction(ping, function(...)
+		local previous = debug.getupvalue(original, 2)
+		debug.setupvalue(original, 2, os.clock())
+		local result = table.pack(pcall(original, ...))
+		debug.setupvalue(original, 2, previous)
+
+		if not result[1] then
+			error(result[2], 0)
 		end
+		return table.unpack(result, 2, result.n)
+	end)
 
-		local ok, name = pcall(debug.info, fn, "n")
-		return if ok and type(name) == "string" then name else nil
-	end
-
-	local function GetActivityReset(): (() -> ())?
-		if type(getconnections) == "function" then
-			local ok, connections = pcall(getconnections, UserInputService.InputBegan)
-			if ok and type(connections) == "table" then
-				for _, connection in connections do
-					local fn = connection.Function
-					if type(fn) ~= "function" then continue end
-
-					local okEnv, env = pcall(getfenv, fn)
-					local sameScript = okEnv
-						and type(env) == "table"
-						and env.script == AutoRejoinControllerModule
-					if sameScript or HasConstants(fn, "MouseMovement", "Gamepad") then
-						return function()
-							pcall(fn, fakeInput)
-						end
-					end
-				end
-			end
-		end
-
-		if not debug or type(debug.getupvalues) ~= "function" then
-			return nil
-		end
-
-		local ok, upvalues = pcall(debug.getupvalues, AutoRejoinController.Start)
-		if not ok or type(upvalues) ~= "table" then
-			return nil
-		end
-
-		for _, upval in upvalues do
-			if type(upval) ~= "function" then continue end
-
-			if
-				HasConstants(upval, "MouseMovement", "Gamepad")
-				or GetFunctionName(upval) == "onInput"
-			then
-				return function()
-					pcall(upval, fakeInput)
-				end
-			end
-
-			if
-				type(debug.setupvalue) == "function"
-				and (HasConstants(upval, "ActivityPing") or GetFunctionName(upval) == "ping")
-			then
-				local okPing, pingUpvalues = pcall(debug.getupvalues, upval)
-				if okPing and type(pingUpvalues) == "table" then
-					for idx, value in pingUpvalues do
-						if type(value) == "number" then
-							return function()
-								pcall(debug.setupvalue, upval, idx, os.clock())
-							end
-						end
-					end
-				end
-			end
-		end
-
-		return nil
-	end
-
-	Library:Loop(30, function()
-		if not resetActivity then
-			resetActivity = GetActivityReset()
-		end
-		if resetActivity then
-			resetActivity()
+	Maid:GiveTask(function()
+		if isfunctionhooked(ping) then
+			restorefunction(ping)
 		end
 	end)
 end)

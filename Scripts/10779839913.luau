@@ -20,18 +20,25 @@ local Win32 = loadstring(
 local Configs = ReplicatedStorage:WaitForChild("Configs")
 local Calculations = require(Configs:WaitForChild("Calculations"))
 local Places = require(Configs:WaitForChild("Places"))
+local WeeklyQuestsConfig = require(Configs:WaitForChild("WeeklyQuests"))
 
 local Client = ReplicatedStorage:WaitForChild("Client")
 local Controllers = Client:WaitForChild("Controllers")
 local Interface = Client:WaitForChild("Game"):WaitForChild("Interface")
 local AutoRejoinController = require(Controllers:WaitForChild("AutoRejoinController"))
 local TrainingGuideController = require(Controllers:WaitForChild("TrainingGuideController"))
+local BattlePass = require(Interface:WaitForChild("BattlePass"))
 local CategoryModule = require(Interface:WaitForChild("CategoryModule"))
+local DialogueModule = require(Interface:WaitForChild("DialogueModule"))
+local NotifModule = require(Interface:WaitForChild("NotifModule"))
 local PlayerDataClient = require(Interface:WaitForChild("PlayerDataClient"))
 local StatModuleClient = require(Interface:WaitForChild("StatModuleClient"))
+local WeeklyQuests = require(Interface:WaitForChild("WeeklyQuests"))
 
 local Dictionaries = ReplicatedStorage:WaitForChild("Dictionaries")
 local Champions = require(Dictionaries:WaitForChild("Champions"))
+local Classes = require(Dictionaries:WaitForChild("Classes"))
+local Quests = require(Dictionaries:WaitForChild("Quests"))
 local Stats = require(Dictionaries:WaitForChild("Stats"))
 local Marketplace = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Marketplace"))
 local RSPackage = ReplicatedStorage:WaitForChild("RSPackage")
@@ -56,6 +63,33 @@ local STAT_COOLDOWNS: { [string]: number } = {
 
 local UPGRADE_STATS = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed", "Slayer" }
 
+local QUEST_NPCS: { string } = {
+	"Boom",
+	"Giovanni",
+	"Sword Master",
+	"Ghoul",
+	"Hermit",
+	"Deko",
+	"Armino",
+	"Tanjiron",
+	"Deko Mastering",
+	"Doh",
+	"Orochi",
+	"Uzoi",
+	"Tanjiron (Cloud)",
+	"Inozuki",
+	"Wan",
+	"Yaku"
+}
+
+local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
+	Tanjiron = { key = "BreathStyles", id = "1" },
+	["Deko Mastering"] = { key = "Quirk", id = "1" },
+	Doh = { key = "Stand", id = "5" }
+}
+
+local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly" }
+
 
 type Champion = {
 	Name: string,
@@ -72,6 +106,56 @@ type StatUpgradeInfo = {
 	canAfford: boolean
 }
 
+type QuestStage = {
+	Type: string,
+	Title: string?,
+	Boss: string?,
+	Special: string?,
+	NPCName: string?,
+	Details: {
+		Stats: { string }?,
+		Goal: { number }?
+	}?
+}
+
+type NpcQuestEntry = {
+	npc: string,
+	status: string,
+	objectiveText: string,
+	stageNum: number,
+	totalStages: number,
+	stageData: QuestStage?,
+	progress: { number }?,
+	readyToTurnIn: boolean,
+	canComplete: boolean
+}
+
+type TimedQuest = {
+	Id: string,
+	Type: string,
+	Stats: { string }?,
+	Goal: { number },
+	Current: { number },
+	Finished: boolean
+}
+
+type WeeklyQuestsState = {
+	Ends: number,
+	Quests: { [string]: TimedQuest }
+}
+
+type DragonOrb = {
+	model: Model,
+	clickPart: BasePart,
+	clickDetector: ClickDetector
+}
+
+type NpcProgressSnapshot = {
+	Stage: number,
+	Progress: { number },
+	Finished: boolean
+}
+
 type InfoLabelSetter = (text: string) -> ()
 type ValueControl<T> = { Value: T }
 
@@ -83,6 +167,7 @@ type WatermarkSelection = {
 
 local SetTrainingInfo: InfoLabelSetter?
 local SetUpgradeInfo: InfoLabelSetter?
+local SetQuestInfo: InfoLabelSetter?
 
 local ShowWatermark: ValueControl<boolean>
 local WatermarkInfo: ValueControl<WatermarkSelection>
@@ -242,6 +327,17 @@ local function StyleGroupboxTitles(tab): ()
 			end
 		end
 	end
+end
+
+local function AddSubheader(groupbox, title: string): ()
+	Elevate()
+
+	local label = groupbox:AddLabel("", false).TextLabel
+	label.RichText = true
+	label.Text = string.format(
+		'<font color="#94A3B8"><b>%s</b></font>',
+		EscapeRichText(string.upper(title))
+	)
 end
 
 local function CreateInfoLabel(groupbox): InfoLabelSetter
@@ -443,20 +539,18 @@ local function GetStatUpgradeInfo(stat: string): StatUpgradeInfo?
 	}
 end
 
-local function SyncUpgradeUI(stat: string, multiplier: number, currency: string): ()
-	local dict = Stats[stat]
-	if not dict then return end
+local function SyncCurrencyUI(currency: string): ()
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then return end
 
+	local balanceText = ShortNumber.abr(data[currency])
 	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	local main = playerGui and playerGui:FindFirstChild("Main")
 	local category = main and main:FindFirstChild("Category")
 	local frames = category and category:FindFirstChild("Frames")
 	local statsFrame = frames and frames:FindFirstChild("Stats")
 	local container = statsFrame and statsFrame:FindFirstChild("Container")
-	if not container then return end
-
-	local balanceText = ShortNumber.abr(PlayerDataClient.Data[currency])
-	local details = container:FindFirstChild("PlayerDetails")
+	local details = container and container:FindFirstChild("PlayerDetails")
 	local currencyFrame = details and details:FindFirstChild(currency)
 	local detailLabel = currencyFrame and currencyFrame:FindFirstChild("TextLabel")
 	if detailLabel and detailLabel:IsA("TextLabel") then
@@ -470,11 +564,26 @@ local function SyncUpgradeUI(stat: string, multiplier: number, currency: string)
 		if hudLabel and hudLabel:IsA("TextLabel") then
 			hudLabel.Text = balanceText
 		end
+	elseif currency == "Chikara" then
+		pcall(CategoryModule.UpdateChikara)
 	elseif currency == "SpiritShards" then
 		pcall(CategoryModule.UpdateSpiritShards)
 	end
+end
 
-	local statList = container:FindFirstChild("Stats")
+local function SyncUpgradeUI(stat: string, multiplier: number, currency: string): ()
+	local dict = Stats[stat]
+	if not dict then return end
+
+	SyncCurrencyUI(currency)
+
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = playerGui and playerGui:FindFirstChild("Main")
+	local category = main and main:FindFirstChild("Category")
+	local frames = category and category:FindFirstChild("Frames")
+	local statsFrame = frames and frames:FindFirstChild("Stats")
+	local container = statsFrame and statsFrame:FindFirstChild("Container")
+	local statList = container and container:FindFirstChild("Stats")
 	local row = statList and statList:FindFirstChild(stat)
 	if not row then return end
 
@@ -512,6 +621,866 @@ local function UpgradeStat(stat: string): boolean
 	PlayerDataClient.Data.Stats[stat][2] = result[1]
 	PlayerDataClient.Data[info.currency] = result[2]
 	SyncUpgradeUI(stat, result[1], info.currency)
+	return true
+end
+
+local origin: CFrame? = nil
+
+local function CaptureOrigin(maid, root: BasePart): ()
+	if origin then return end
+	origin = root.CFrame
+
+	maid.Origin = function()
+		-- Clear constraints before restoring CFrame (Maid cleanup order is arbitrary).
+		maid.AnchorPos = nil
+		maid.AnchorOri = nil
+
+		local target = origin
+		origin = nil
+		if not target then return end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and currentRoot and currentRoot:IsA("BasePart") then
+			RequestStream(target.Position, true)
+			MoveRoot(currentRoot, humanoid, target)
+		end
+	end
+end
+
+local function RestoreOrigin(maid): ()
+	maid.Sword = nil
+	maid.Origin = nil
+end
+
+local function LeaveZone(maid, root: BasePart, humanoid: Humanoid): ()
+	local wasAnchored = maid.AnchorPos ~= nil or maid.AnchorOri ~= nil
+	maid.AnchorPos = nil
+	maid.AnchorOri = nil
+
+	if IsInDurabilityZone(root.Position) or (wasAnchored and origin ~= nil) then
+		CaptureOrigin(maid, root)
+		local safe = GetSafeCFrame(origin)
+		if safe then
+			RequestStream(safe.Position, true)
+			MoveRoot(root, humanoid, safe)
+		end
+	end
+end
+
+local function StepTraining(
+	maid,
+	root: BasePart,
+	humanoid: Humanoid,
+	stat: string,
+	allowZone: boolean,
+	dualSword: boolean
+): ()
+	if stat == "Sword" then
+		LeaveZone(maid, root, humanoid)
+		SetSword(maid, true)
+		EnsureChampion("Sword", false)
+		TrainStat("Sword")
+		return
+	end
+
+	if stat == "Durability" then
+		local zone = if allowZone then TrainingGuideController.BestZones().Durability else nil
+		if zone and zone.locked then
+			zone = nil
+		end
+
+		if zone then
+			CaptureOrigin(maid, root)
+			if not AnchorAt(maid, root, humanoid, zone.position) then return end
+
+			if dualSword then
+				SetSword(maid, true)
+				EnsureChampion("Durability", true)
+				TrainStat("Sword")
+			else
+				SetSword(maid, false)
+				EnsureChampion("Durability", false)
+			end
+			return
+		end
+
+		LeaveZone(maid, root, humanoid)
+		SetSword(maid, false)
+		EnsureChampion("Durability", false)
+		TrainStat("Durability")
+		return
+	end
+
+	SetSword(maid, false)
+	local zone = if allowZone then TrainingGuideController.BestZones()[stat] else nil
+	if zone and zone.locked then
+		zone = nil
+	end
+
+	if zone then
+		CaptureOrigin(maid, root)
+		if not AnchorAt(maid, root, humanoid, zone.position) then return end
+	else
+		LeaveZone(maid, root, humanoid)
+	end
+
+	EnsureChampion(stat, false)
+	TrainStat(stat)
+end
+
+local dailyQuestsMirror: { [string]: TimedQuest } = {}
+local weeklyQuestsState: WeeklyQuestsState = { Ends = 0, Quests = {} }
+local npcProgressMirror: { [string]: NpcProgressSnapshot } = {}
+local claimingDaily = false
+local claimingWeekly = false
+
+local function GetDailyQuestsListFrame(): Instance?
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = playerGui and playerGui:FindFirstChild("Main")
+	local category = main and main:FindFirstChild("Category")
+	local frames = category and category:FindFirstChild("Frames")
+	local daily = frames and frames:FindFirstChild("DailyQuests")
+	local container = daily and daily:FindFirstChild("Container")
+	return container and container:FindFirstChild("List")
+end
+
+local function SyncDailyQuestClaimUI(id: string): ()
+	local list = GetDailyQuestsListFrame()
+	local row = list and list:FindFirstChild(id)
+	if row then
+		local desc = row:FindFirstChild("Desc")
+		if desc and desc:IsA("TextLabel") then
+			desc.Text = "Daily Quest completed."
+		end
+
+		local bars = row:FindFirstChild("Bars")
+		if bars then
+			for _, child in bars:GetChildren() do
+				local progress = child:FindFirstChild("Progress")
+				if progress and progress:IsA("TextLabel") then
+					progress.Text = "Completed"
+				end
+
+				local bar = child:FindFirstChild("Bar")
+				if bar and bar:IsA("GuiObject") then
+					bar.Size = UDim2.fromScale(1, 1)
+				end
+			end
+		end
+
+		local awardsFrame = row:FindFirstChild("Awards")
+		if awardsFrame then
+			local awardsLabel = awardsFrame:FindFirstChild("Awards")
+			if awardsLabel and awardsLabel:IsA("GuiObject") then
+				awardsLabel.Visible = false
+			end
+
+			local receive = awardsFrame:FindFirstChild("Receive")
+			if receive and receive:IsA("TextButton") then
+				receive.Visible = true
+				receive.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+				receive.Text = "Finished"
+			end
+		end
+	end
+
+	local data = PlayerDataClient.Data
+	local classEntry = data and Classes.Classes[tostring(data.Class or "1")]
+	local questDict = classEntry and classEntry.DailyQuests and classEntry.DailyQuests[id]
+	if questDict and type(questDict.Awards) == "table" then
+		for awardName, awardValue in questDict.Awards do
+			if type(awardValue) == "number" then
+				pcall(
+					NotifModule.Notify,
+					string.format("+ %s %s", ShortNumber.abr(awardValue), tostring(awardName))
+				)
+			end
+
+			if awardName == "Yen" or awardName == "Chikara" then
+				SyncCurrencyUI(awardName)
+			elseif awardName == "XP" then
+				pcall(BattlePass.Update, BattlePass)
+			end
+		end
+	end
+end
+
+local function SyncWeeklyQuestClaimUI(id: string, questData: TimedQuest): ()
+	pcall(WeeklyQuests.Update, { [id] = questData })
+	pcall(NotifModule.Notify, "+ " .. tostring(WeeklyQuestsConfig.XP) .. " XP")
+	pcall(BattlePass.Update, BattlePass)
+end
+
+local function MergeDailyQuestUpdate(id: string, update: any): ()
+	if type(update) ~= "table" then return end
+
+	local data = PlayerDataClient.Data
+	local dailyData = data and data.DailyQuests
+	local savedQuests = type(dailyData) == "table" and dailyData.Quests
+	local saved = type(savedQuests) == "table" and savedQuests[id] or nil
+	local existing = dailyQuestsMirror[id]
+
+	local questType = if type(update.Type) == "string"
+		then update.Type
+		elseif existing then existing.Type
+		elseif type(saved) == "table" and type(saved.Type) == "string" then saved.Type
+		else ""
+	local stats = if type(update.Stats) == "table"
+		then update.Stats
+		elseif existing then existing.Stats
+		elseif type(saved) == "table" and type(saved.Stats) == "table" then saved.Stats
+		else nil
+	local goal = if type(update.Goal) == "table"
+		then table.clone(update.Goal)
+		elseif existing then table.clone(existing.Goal)
+		elseif type(saved) == "table" and type(saved.Goal) == "table" then table.clone(saved.Goal)
+		else {}
+	local current = if type(update.Current) == "table"
+		then table.clone(update.Current)
+		elseif existing then table.clone(existing.Current)
+		elseif type(saved) == "table" and type(saved.Current) == "table"
+			then table.clone(saved.Current)
+		else {}
+
+	if existing then
+		for idx, val in existing.Current do
+			local numOld = tonumber(val) or 0
+			local numNew = tonumber(current[idx]) or 0
+			if numOld > numNew then
+				current[idx] = numOld
+			end
+		end
+	end
+
+	local finished = update.Finished == true or (existing ~= nil and existing.Finished)
+
+	dailyQuestsMirror[id] = {
+		Id = id,
+		Type = questType,
+		Stats = stats,
+		Goal = goal,
+		Current = current,
+		Finished = finished
+	}
+end
+
+local function SyncDailyQuestsMirror(): ()
+	local data = PlayerDataClient.Data
+	local savedDaily = data and data.DailyQuests
+	local quests = type(savedDaily) == "table" and savedDaily.Quests
+	if type(quests) ~= "table" then return end
+
+	local listFrame = GetDailyQuestsListFrame()
+
+	for id, q in quests do
+		if type(q) ~= "table" then continue end
+		local existing = dailyQuestsMirror[id]
+		local current = if type(q.Current) == "table" then table.clone(q.Current) else {}
+		if existing then
+			for idx, val in existing.Current do
+				local numOld = tonumber(val) or 0
+				local numNew = tonumber(current[idx]) or 0
+				if numOld > numNew then
+					current[idx] = numOld
+				end
+			end
+		end
+
+		local entry: TimedQuest = {
+			Id = id,
+			Type = if type(q.Type) == "string" then q.Type else "",
+			Stats = if type(q.Stats) == "table" then q.Stats else nil,
+			Goal = if type(q.Goal) == "table" then table.clone(q.Goal) else {},
+			Current = current,
+			Finished = q.Finished == true or (existing ~= nil and existing.Finished)
+		}
+
+		local row = listFrame and listFrame:FindFirstChild(id)
+		if row then
+			local awards = row:FindFirstChild("Awards")
+			local receive = awards and awards:FindFirstChild("Receive")
+			if
+				receive
+				and receive:IsA("TextButton")
+				and receive.Visible
+				and receive.Text == "Finished"
+			then
+				entry.Finished = true
+			end
+
+			local bars = row:FindFirstChild("Bars")
+			if bars then
+				if entry.Type == "Stat" or entry.Type == "Increment" then
+					local statsList = entry.Stats
+					if statsList then
+						for idx, statName in statsList do
+							local barFrame = bars:FindFirstChild(statName)
+							local bar = barFrame and barFrame:FindFirstChild("Bar")
+							local progress = barFrame and barFrame:FindFirstChild("Progress")
+							local goalVal = tonumber(entry.Goal[idx]) or 1
+							local scaled = 0
+							if progress and progress:IsA("TextLabel")
+								and progress.Text == "Completed"
+							then
+								scaled = goalVal
+							elseif bar and bar:IsA("GuiObject") then
+								scaled = math.round(math.clamp(bar.Size.X.Scale, 0, 1) * goalVal)
+							end
+
+							if scaled > (tonumber(entry.Current[idx]) or 0) then
+								entry.Current[idx] = scaled
+							end
+						end
+					end
+				else
+					local barFrame = bars:FindFirstChild("ProgressBar")
+					local bar = barFrame and barFrame:FindFirstChild("Bar")
+					local progress = barFrame and barFrame:FindFirstChild("Progress")
+					local goalVal = tonumber(entry.Goal[1]) or 1
+					local scaled = 0
+					if progress and progress:IsA("TextLabel")
+						and progress.Text == "Completed"
+					then
+						scaled = goalVal
+					elseif bar and bar:IsA("GuiObject") then
+						scaled = math.round(math.clamp(bar.Size.X.Scale, 0, 1) * goalVal)
+					end
+
+					if scaled > (tonumber(entry.Current[1]) or 0) then
+						entry.Current[1] = scaled
+					end
+				end
+			end
+		end
+
+		dailyQuestsMirror[id] = entry
+	end
+end
+
+local function IsObjectiveComplete(
+	questType: string,
+	statsList: { string }?,
+	goalList: { number }?,
+	currentList: { number }?
+): boolean
+	if type(goalList) ~= "table" or #goalList == 0 then
+		return false
+	end
+
+	if questType == "Stat" or questType == "Increment" then
+		local count = if statsList and #statsList > 0 then #statsList else #goalList
+		for idx = 1, count do
+			local goal = tonumber(goalList[idx]) or 0
+			local cur = tonumber(currentList and currentList[idx]) or 0
+			if cur < goal then
+				return false
+			end
+		end
+		return true
+	end
+
+	return (tonumber(currentList and currentList[1]) or 0) >= (tonumber(goalList[1]) or 0)
+end
+
+local function AreStatsTrainable(questType: string, statsList: { string }?): boolean
+	if questType ~= "Stat" and questType ~= "Increment" then
+		return false
+	end
+	if type(statsList) ~= "table" or #statsList == 0 then
+		return false
+	end
+
+	for _, statName in statsList do
+		if STAT_COOLDOWNS[statName] == nil then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function IsDragonOrbDailyQuest(id: string, quest: TimedQuest): boolean
+	if quest.Type ~= "HiddenObject" then return false end
+
+	local data = PlayerDataClient.Data
+	local classEntry = data and Classes.Classes[tostring(data.Class or "1")]
+	local questDict = classEntry and classEntry.DailyQuests and classEntry.DailyQuests[id]
+	return questDict ~= nil
+		and type(questDict.Object) == "table"
+		and questDict.Object.Name == "Dragon Orb"
+end
+
+local function GetWorldDragonOrbs(): { DragonOrb }
+	local orbs: { DragonOrb } = {}
+	local mouseIgnore = Workspace:FindFirstChild("MouseIgnore")
+	if not mouseIgnore then return orbs end
+
+	for _, child in mouseIgnore:GetChildren() do
+		if child:IsA("Model") and child.Name == "Model" then
+			local clickPart = child:FindFirstChild("ClickPart")
+			local clickDetector = clickPart and clickPart:FindFirstChildOfClass("ClickDetector")
+			if clickPart and clickPart:IsA("BasePart") and clickDetector then
+				table.insert(orbs, {
+					model = child,
+					clickPart = clickPart,
+					clickDetector = clickDetector
+				})
+			end
+		end
+	end
+
+	return orbs
+end
+
+local function ClaimNextDragonOrb(isActive: () -> boolean): boolean
+	if type(fireclickdetector) ~= "function" then return false end
+
+	local orbs = GetWorldDragonOrbs()
+	if #orbs == 0 then return false end
+
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		table.sort(orbs, function(a: DragonOrb, b: DragonOrb): boolean
+			local distA = (a.clickPart.Position - root.Position).Magnitude
+			local distB = (b.clickPart.Position - root.Position).Magnitude
+			return distA < distB
+		end)
+	end
+
+	local chosen = orbs[1]
+	if not chosen or not chosen.model.Parent or not chosen.clickDetector.Parent then
+		return false
+	end
+
+	fireclickdetector(chosen.clickDetector, 0)
+	local deadline = os.clock() + 0.5
+	while chosen.model.Parent and os.clock() < deadline and isActive() do
+		task.wait(0.05)
+	end
+
+	return chosen.model.Parent == nil
+end
+
+local function GetCurrentDimensionQuestNpcs(): { string }
+	local npcsFolder = Workspace:FindFirstChild("NPCs")
+	if not npcsFolder then return {} end
+
+	local list: { string } = {}
+	for _, npcName in QUEST_NPCS do
+		if npcsFolder:FindFirstChild(npcName) then
+			table.insert(list, npcName)
+		end
+	end
+
+	return list
+end
+
+local function GetQuestDropdownValues(): { string }
+	local values = { "Auto" }
+	for _, npcName in GetCurrentDimensionQuestNpcs() do
+		table.insert(values, npcName)
+	end
+
+	return values
+end
+
+local function CountNumericStages(npcTable: { [any]: any }): number
+	local count = 0
+	for k, v in npcTable do
+		if type(v) == "table" and tonumber(k) ~= nil then
+			count += 1
+		end
+	end
+
+	return count
+end
+
+local function FormatStageProgress(
+	npcName: string,
+	stageData: QuestStage?,
+	progress: { number }?
+): string
+	if not stageData or not stageData.Details then return "" end
+
+	local details = stageData.Details
+	local qType = stageData.Type
+
+	if qType == "Stat" or qType == "Increment" then
+		local statsList = details.Stats or {}
+		local goalList = details.Goal or {}
+		local parts: { string } = {}
+
+		for idx, statName in statsList do
+			local cur = tonumber(progress and progress[idx]) or 0
+			local goal = tonumber(goalList[idx]) or 0
+			local curText = ShortNumber.abr(cur)
+			local goalText = ShortNumber.abr(goal)
+			local singleSword = npcName == "Sword Master" and #statsList == 1
+			local body: string
+
+			if cur >= goal then
+				local text = if singleSword
+					then string.format("%s/%s", curText, goalText)
+					else string.format("%s %s/%s", statName, curText, goalText)
+				body = string.format('<font color="#6BCB77">%s</font>', EscapeRichText(text))
+			elseif singleSword then
+				body = EscapeRichText(string.format("%s/%s", curText, goalText))
+			else
+				local hex = FormatColor(TrainingGuideController.ColourOf(statName))
+				body = string.format(
+					'<font color="%s">%s</font> %s/%s',
+					hex,
+					EscapeRichText(statName),
+					EscapeRichText(curText),
+					EscapeRichText(goalText)
+				)
+			end
+
+			table.insert(parts, body)
+		end
+
+		if #parts > 1 then
+			return "\n" .. table.concat(parts, "\n")
+		end
+		return " " .. (parts[1] or "")
+	end
+
+	local cur = tonumber(progress and progress[1]) or 0
+	local goal = tonumber(details.Goal and details.Goal[1]) or 0
+	local curText = EscapeRichText(ShortNumber.abr(cur))
+	local goalText = EscapeRichText(ShortNumber.abr(goal))
+
+	if qType == "SpecialKill" then
+		local specialName = if stageData.Special == "Breathing Technique"
+			then "Sword Style"
+			else tostring(stageData.Special or "Special")
+		return string.format(" %s/%s %s Kills", curText, goalText, EscapeRichText(specialName))
+	elseif qType == "Sword Kill" then
+		return string.format(" %s/%s Sword Kills", curText, goalText)
+	elseif qType == "Kill" then
+		return string.format(" %s/%s Player Kills", curText, goalText)
+	elseif qType == "Boss" then
+		local bossLabel = if stageData.Boss and stageData.Boss ~= "Any"
+			then tostring(stageData.Boss)
+			else "Boss Kills"
+		return string.format(" %s/%s %s", curText, goalText, EscapeRichText(bossLabel))
+	elseif qType == "OpenChampion" then
+		local label = if goal == 1 then "Champion Roll" else "Champion Rolls"
+		return string.format(" %s/%s %s", curText, goalText, label)
+	elseif qType == "VisitTrainingArea" then
+		local statsList = details.Stats or {}
+		local goalList = details.Goal or {}
+		local done = 0
+		for idx = 1, #statsList do
+			local val = tonumber(progress and progress[idx]) or 0
+			if val >= (tonumber(goalList[idx]) or 1) then
+				done += 1
+			end
+		end
+		return string.format(" %d/%d Training Areas", done, #statsList)
+	elseif qType == "TalkTo" then
+		return string.format(
+			" Talk to %s (%s/%s)",
+			EscapeRichText(tostring(stageData.NPCName or "")),
+			curText,
+			goalText
+		)
+	end
+
+	return string.format(
+		" %s (%s/%s)",
+		EscapeRichText(tostring(stageData.Title or "")),
+		curText,
+		goalText
+	)
+end
+
+local function EvaluateNpcQuests(): { NpcQuestEntry }
+	local items: { NpcQuestEntry } = {}
+	local data = PlayerDataClient.Data
+	local savedQuests = data and data.Quests
+	if type(savedQuests) ~= "table" then
+		return items
+	end
+
+	for _, npcName in GetCurrentDimensionQuestNpcs() do
+		local npcTable = Quests.Quests[npcName]
+		if type(npcTable) ~= "table" then continue end
+
+		local totalStages = CountNumericStages(npcTable)
+		local rawSaved = savedQuests[npcName]
+		local snapshot = npcProgressMirror[npcName]
+		local status = "Locked"
+		local objectiveText = "Locked"
+		local stageNum = 0
+		local stageData: QuestStage? = nil
+		local progress: { number }? = nil
+		local readyToTurnIn = false
+		local canComplete = false
+
+		if type(rawSaved) == "table" or snapshot then
+			local rawStage = if type(rawSaved) == "table" then tonumber(rawSaved[1]) or 1 else 1
+			if snapshot and snapshot.Stage >= rawStage then
+				stageNum = snapshot.Stage
+				progress = snapshot.Progress
+				readyToTurnIn = snapshot.Finished
+					or (type(rawSaved) == "table" and rawStage == snapshot.Stage
+						and rawSaved[3] == true)
+			elseif type(rawSaved) == "table" then
+				stageNum = rawStage
+				progress = if type(rawSaved[2]) == "table" then rawSaved[2] else nil
+				readyToTurnIn = rawSaved[3] == true
+			end
+
+			if stageNum > totalStages then
+				status = "Completed"
+				objectiveText = "Completed"
+			else
+				status = "Active"
+				stageData = npcTable[tostring(stageNum)] :: QuestStage?
+				canComplete = readyToTurnIn
+					or (stageData ~= nil
+						and AreStatsTrainable(stageData.Type, stageData.Details
+							and stageData.Details.Stats))
+
+				if readyToTurnIn then
+					objectiveText = ' <font color="#6BCB77">Turn In</font>'
+				else
+					objectiveText = FormatStageProgress(npcName, stageData, progress)
+				end
+			end
+		else
+			local reqLocked = false
+			local req = npcTable.Requirements
+			if type(req) == "table" and type(req.FinishQuest) == "table" then
+				local reqNpc = req.FinishQuest[1]
+				local reqStage = tonumber(req.FinishQuest[2]) or 0
+				local reqSaved = savedQuests[reqNpc]
+				if type(reqSaved) ~= "table" or (tonumber(reqSaved[1]) or 1) <= reqStage then
+					reqLocked = true
+				end
+			end
+
+			local master = SPECIAL_MASTERS[npcName]
+			local mastered = false
+			if master then
+				local masterList = data.Mastering and data.Mastering[master.key]
+				if type(masterList) == "table" and table.find(masterList, master.id) then
+					mastered = true
+				end
+				if not mastered and tostring(data[master.key]) ~= master.id then
+					reqLocked = true
+				end
+			end
+
+			if mastered then
+				status = "Completed"
+				objectiveText = "Completed"
+			elseif reqLocked then
+				status = "Locked"
+				objectiveText = "Locked"
+			else
+				status = "Available"
+				stageData = npcTable["1"] :: QuestStage?
+				canComplete = stageData ~= nil
+					and AreStatsTrainable(stageData.Type, stageData.Details
+						and stageData.Details.Stats)
+				objectiveText = "Not Started"
+			end
+		end
+
+		table.insert(items, {
+			npc = npcName,
+			status = status,
+			objectiveText = objectiveText,
+			stageNum = stageNum,
+			totalStages = totalStages,
+			stageData = stageData,
+			progress = progress,
+			readyToTurnIn = readyToTurnIn,
+			canComplete = canComplete
+		})
+	end
+
+	return items
+end
+
+local function InteractWithNpc(
+	maid,
+	root: BasePart,
+	humanoid: Humanoid,
+	npcName: string,
+	isActive: () -> boolean
+): boolean
+	if type(fireclickdetector) ~= "function" then return false end
+
+	local npcsFolder = Workspace:FindFirstChild("NPCs")
+	local npcModel = npcsFolder and npcsFolder:FindFirstChild(npcName)
+	local clickBox = npcModel and npcModel:FindFirstChild("ClickBox")
+	local clickDetector = clickBox and clickBox:FindFirstChildOfClass("ClickDetector")
+	if not clickBox or not clickBox:IsA("BasePart") or not clickDetector then
+		return false
+	end
+
+	CaptureOrigin(maid, root)
+	maid.AnchorPos = nil
+	maid.AnchorOri = nil
+	RequestStream(clickBox.Position, true)
+	MoveRoot(root, humanoid, clickBox.CFrame)
+	task.wait(0.15)
+
+	if not isActive() or not clickDetector.Parent then
+		return false
+	end
+
+	fireclickdetector(clickDetector)
+	task.wait(0.4)
+	pcall(DialogueModule.DisconnectButtons)
+	pcall(DialogueModule.ReturnFull)
+	return true
+end
+
+local function ClaimFinishedDailyQuests(): number
+	if claimingDaily then return 0 end
+	claimingDaily = true
+
+	local claimed = 0
+	local okRun, err = pcall(function()
+		SyncDailyQuestsMirror()
+
+		local data = PlayerDataClient.Data
+		local dailyData = data and data.DailyQuests
+		local savedQuests = type(dailyData) == "table" and dailyData.Quests
+
+		for id, q in dailyQuestsMirror do
+			if Library.Unloaded then break end
+			if q.Finished or not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current) then
+				continue
+			end
+
+			local ok, ret = pcall(
+				GeneralFunction.InvokeServer,
+				GeneralFunction,
+				"FinishDailyQuest",
+				id
+			)
+			if ok and ret == 1 then
+				q.Finished = true
+				if type(savedQuests) == "table" and type(savedQuests[id]) == "table" then
+					savedQuests[id].Finished = true
+				end
+				SyncDailyQuestClaimUI(id)
+				claimed += 1
+			end
+		end
+	end)
+
+	claimingDaily = false
+	if not okRun then
+		warn(err)
+	end
+
+	return claimed
+end
+
+local function ClaimFinishedWeeklyQuests(): number
+	if claimingWeekly then return 0 end
+	claimingWeekly = true
+
+	local claimed = 0
+	local okRun, err = pcall(function()
+		for id, q in weeklyQuestsState.Quests do
+			if Library.Unloaded then break end
+			if q.Finished or not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current) then
+				continue
+			end
+
+			local ok, ret = pcall(
+				GeneralFunction.InvokeServer,
+				GeneralFunction,
+				"FinishWeeklyQuest",
+				id
+			)
+			if ok and ret == 1 then
+				q.Finished = true
+				SyncWeeklyQuestClaimUI(id, q)
+				claimed += 1
+			end
+		end
+	end)
+
+	claimingWeekly = false
+	if not okRun then
+		warn(err)
+	end
+
+	return claimed
+end
+
+local function StepQuestObjective(
+	maid,
+	root: BasePart,
+	humanoid: Humanoid,
+	questType: string,
+	statsList: { string }?,
+	goalList: { number }?,
+	currentList: { number }?
+): boolean
+	if type(statsList) ~= "table" or type(goalList) ~= "table" then
+		return false
+	end
+
+	local incompleteStats: { string } = {}
+	local incompleteSet: { [string]: boolean } = {}
+
+	for idx, statName in statsList do
+		local goal = tonumber(goalList[idx]) or 0
+		local cur = tonumber(currentList and currentList[idx]) or 0
+		if cur < goal and STAT_COOLDOWNS[statName] ~= nil then
+			table.insert(incompleteStats, statName)
+			incompleteSet[statName] = true
+		end
+	end
+
+	if #incompleteStats == 0 then
+		return false
+	end
+
+	if questType == "Increment" then
+		if incompleteSet.Durability and incompleteSet.Sword then
+			local durZone = TrainingGuideController.BestZones().Durability
+			if durZone and not durZone.locked then
+				CaptureOrigin(maid, root)
+				if not AnchorAt(maid, root, humanoid, durZone.position) then
+					return true
+				end
+				SetSword(maid, true)
+				EnsureChampion("Durability", true)
+				TrainStat("Sword")
+				return true
+			end
+
+			StepTraining(maid, root, humanoid, "Sword", false, false)
+			return true
+		end
+
+		if incompleteSet.Durability then
+			LeaveZone(maid, root, humanoid)
+			SetSword(maid, false)
+			EnsureChampion("Durability", false)
+			TrainStat("Durability")
+			return true
+		end
+
+		StepTraining(maid, root, humanoid, incompleteStats[1], true, false)
+		return true
+	end
+
+	local targetStat = incompleteStats[1]
+	StepTraining(maid, root, humanoid, targetStat, true, targetStat == "Durability")
 	return true
 end
 
@@ -571,60 +1540,84 @@ local function UpdateUpgradeInfo(): ()
 	SetUpgradeInfo(if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil))
 end
 
+local function UpdateQuestInfo(): ()
+	if not SetQuestInfo then return end
 
-local Trainer = Library.Maid.new()
-local origin: CFrame? = nil
+	local selected = Options.SelectedQuestNpc.Value
+	local lines: { string } = {}
 
-local function CaptureOrigin(root: BasePart): ()
-	if origin then return end
-	origin = root.CFrame
+	for _, item in EvaluateNpcQuests() do
+		if selected ~= "Auto" and item.npc ~= selected then
+			continue
+		end
 
-	Trainer.Origin = function()
-		-- Clear constraints before restoring CFrame (Maid Pass 2 order is arbitrary).
-		Trainer.AnchorPos = nil
-		Trainer.AnchorOri = nil
+		local npcText = EscapeRichText(item.npc)
+		if item.status == "Completed" then
+			table.insert(
+				lines,
+				string.format(
+					'<font color="#6E7681">%s:</font> <font color="#6BCB77">Completed</font>',
+					npcText
+				)
+			)
+		elseif item.status == "Locked" then
+			table.insert(lines, string.format('<font color="#6E7681">%s: Locked</font>', npcText))
+		elseif item.status == "Available" then
+			local color = if item.canComplete then "#79C0FF" else "#A5B1C2"
+			table.insert(
+				lines,
+				string.format('%s: <font color="%s">Not Started</font>', npcText, color)
+			)
+		else
+			local color = if item.readyToTurnIn
+				then "#6BCB77"
+				elseif item.canComplete then "#79C0FF"
+				else "#C9D1D9"
+			table.insert(
+				lines,
+				string.format(
+					'%s: <font color="%s">%d/%d</font>',
+					npcText,
+					color,
+					item.stageNum,
+					item.totalStages
+				)
+			)
+			if selected ~= "Auto" then
+				table.insert(
+					lines,
+					string.format('<font color="#8B949E">Progress:</font>%s', item.objectiveText)
+				)
+			end
+		end
 
-		local target = origin
-		origin = nil
-		if not target then return end
+		if selected ~= "Auto" then
+			break
+		end
+	end
 
-		local character = Players.LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
-		if humanoid and humanoid.Health > 0 and currentRoot and currentRoot:IsA("BasePart") then
-			RequestStream(target.Position, true)
-			MoveRoot(currentRoot, humanoid, target)
+	SetQuestInfo(if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Quests", nil))
+end
+
+
+local function DisableOtherWorkers(active: string): ()
+	Elevate()
+	for _, name in EXCLUSIVE_WORKERS do
+		if name ~= active and Toggles[name] and Toggles[name].Value then
+			Toggles[name]:SetValue(false)
 		end
 	end
 end
 
-local function LeaveZone(root: BasePart, humanoid: Humanoid): ()
-	local wasAnchored = Trainer.AnchorPos ~= nil or Trainer.AnchorOri ~= nil
-	Trainer.AnchorPos = nil
-	Trainer.AnchorOri = nil
-
-	if IsInDurabilityZone(root.Position) or (wasAnchored and origin ~= nil) then
-		CaptureOrigin(root)
-		local safe = GetSafeCFrame(origin)
-		if safe then
-			RequestStream(safe.Position, true)
-			MoveRoot(root, humanoid, safe)
-		end
-	end
-end
-
-local function AutoTrain(isEnabled: boolean): ()
-	Trainer:DoCleaning()
-	origin = nil
-	if not isEnabled then return end
-
+local function BindCharacterReset(maid): ()
 	local lastCharacter = Players.LocalPlayer.Character
-	Trainer.Character = Library:OnCharacter(function(character, CharacterMaid, humanoid)
+	maid.Character = Library:OnCharacter(function(character, CharacterMaid, humanoid)
 		local function OnReset(): ()
 			origin = nil
-			Trainer.AnchorPos = nil
-			Trainer.AnchorOri = nil
-			Trainer.Sword = nil
+			maid.AnchorPos = nil
+			maid.AnchorOri = nil
+			maid.Sword = nil
+			maid.Origin = nil
 		end
 
 		if lastCharacter and lastCharacter ~= character then
@@ -636,6 +1629,17 @@ local function AutoTrain(isEnabled: boolean): ()
 			CharacterMaid.Died = humanoid.Died:Connect(OnReset)
 		end
 	end)
+end
+
+local Trainer = Library.Maid.new()
+
+local function AutoTrain(isEnabled: boolean): ()
+	Trainer:DoCleaning()
+	origin = nil
+	if not isEnabled then return end
+
+	DisableOtherWorkers("TrainStat")
+	BindCharacterReset(Trainer)
 
 	Trainer.Loop = Library:Loop(nil, function()
 		local character = Players.LocalPlayer.Character
@@ -646,23 +1650,7 @@ local function AutoTrain(isEnabled: boolean): ()
 		end
 
 		local stat = Options.Stat.Value
-		local zone = TrainingGuideController.BestZones()[stat]
-
-		if zone and zone.locked then
-			zone = nil
-		end
-
-		if zone then
-			CaptureOrigin(root)
-			if not AnchorAt(Trainer, root, humanoid, zone.position) then return end
-		else
-			LeaveZone(root, humanoid)
-		end
-
-		local activeStat = if stat == "Durability" and zone then "Sword" else stat
-		SetSword(Trainer, activeStat == "Sword")
-		EnsureChampion(stat, zone ~= nil)
-		TrainStat(activeStat)
+		StepTraining(Trainer, root, humanoid, stat, true, stat == "Durability")
 	end)
 end
 
@@ -693,6 +1681,251 @@ local function AutoUpgrade(isEnabled: boolean): ()
 		local stat = GetCheapestUpgrade(Options.UpgradeStats.Value)
 		if stat and UpgradeStat(stat) then
 			UpdateUpgradeInfo()
+		end
+	end)
+end
+
+
+local QuestRunner = Library.Maid.new()
+local questSession = 0
+
+local function AutoQuest(isEnabled: boolean): ()
+	QuestRunner:DoCleaning()
+	questSession += 1
+	origin = nil
+	if not isEnabled then return end
+
+	local mySession = questSession
+	local function IsActive(): boolean
+		return not Library.Unloaded and questSession == mySession
+	end
+
+	DisableOtherWorkers("AutoQuest")
+	BindCharacterReset(QuestRunner)
+
+	QuestRunner.Loop = Library:Loop(0.05, function()
+		if not IsActive() then return end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			return
+		end
+
+		local selected = Options.SelectedQuestNpc.Value
+		local npcsFolder = Workspace:FindFirstChild("NPCs")
+		local chosen: NpcQuestEntry? = nil
+
+		for _, item in EvaluateNpcQuests() do
+			if selected == "Auto" then
+				if item.status ~= "Completed" and item.status ~= "Locked" and item.canComplete then
+					if item.readyToTurnIn or item.status == "Available" then
+						local npcModel = npcsFolder and npcsFolder:FindFirstChild(item.npc)
+						local clickBox = npcModel and npcModel:FindFirstChild("ClickBox")
+						if clickBox and clickBox:FindFirstChildOfClass("ClickDetector") then
+							chosen = item
+							break
+						end
+					else
+						chosen = item
+						break
+					end
+				end
+			elseif item.npc == selected then
+				chosen = item
+				break
+			end
+		end
+
+		if not chosen or chosen.status == "Completed" or chosen.status == "Locked" then
+			RestoreOrigin(QuestRunner)
+			task.wait(0.45)
+			return
+		end
+
+		if chosen.status == "Available" or chosen.readyToTurnIn then
+			InteractWithNpc(QuestRunner, root, humanoid, chosen.npc, IsActive)
+			if IsActive() then
+				UpdateQuestInfo()
+				task.wait(0.45)
+			end
+			return
+		end
+
+		local stage = chosen.stageData
+		if stage and AreStatsTrainable(stage.Type, stage.Details and stage.Details.Stats) then
+			StepQuestObjective(
+				QuestRunner,
+				root,
+				humanoid,
+				stage.Type,
+				stage.Details and stage.Details.Stats,
+				stage.Details and stage.Details.Goal,
+				chosen.progress
+			)
+			return
+		end
+
+		RestoreOrigin(QuestRunner)
+		task.wait(0.45)
+	end)
+end
+
+
+local DailyRunner = Library.Maid.new()
+local dailySession = 0
+
+local function AutoDaily(isEnabled: boolean): ()
+	DailyRunner:DoCleaning()
+	dailySession += 1
+	origin = nil
+	if not isEnabled then return end
+
+	local mySession = dailySession
+	local function IsActive(): boolean
+		return not Library.Unloaded and dailySession == mySession
+	end
+
+	DisableOtherWorkers("AutoDaily")
+	BindCharacterReset(DailyRunner)
+
+	DailyRunner.Loop = Library:Loop(0.05, function()
+		if not IsActive() then return end
+
+		ClaimFinishedDailyQuests()
+		SyncDailyQuestsMirror()
+		if not IsActive() then return end
+
+		local ids: { string } = {}
+		for id in dailyQuestsMirror do
+			table.insert(ids, id)
+		end
+		table.sort(ids, function(a: string, b: string): boolean
+			return (tonumber(a) or 0) < (tonumber(b) or 0)
+		end)
+
+		local progressed = false
+		for _, id in ids do
+			local q = dailyQuestsMirror[id]
+			if
+				not q.Finished
+				and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
+				and IsDragonOrbDailyQuest(id, q)
+			then
+				if ClaimNextDragonOrb(IsActive) then
+					if IsActive() then
+						task.wait(0.15)
+						if IsActive() then
+							ClaimFinishedDailyQuests()
+							UpdateQuestInfo()
+						end
+					end
+					progressed = true
+					break
+				end
+			end
+		end
+
+		if not progressed and IsActive() then
+			local character = Players.LocalPlayer.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
+				for _, id in ids do
+					local q = dailyQuestsMirror[id]
+					if
+						not q.Finished
+						and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
+						and AreStatsTrainable(q.Type, q.Stats)
+					then
+						if StepQuestObjective(
+							DailyRunner,
+							root,
+							humanoid,
+							q.Type,
+							q.Stats,
+							q.Goal,
+							q.Current
+						) then
+							progressed = true
+							break
+						end
+					end
+				end
+			end
+		end
+
+		if not progressed and IsActive() then
+			RestoreOrigin(DailyRunner)
+			task.wait(0.45)
+		end
+	end)
+end
+
+
+local WeeklyRunner = Library.Maid.new()
+local weeklySession = 0
+
+local function AutoWeekly(isEnabled: boolean): ()
+	WeeklyRunner:DoCleaning()
+	weeklySession += 1
+	origin = nil
+	if not isEnabled then return end
+
+	local mySession = weeklySession
+	local function IsActive(): boolean
+		return not Library.Unloaded and weeklySession == mySession
+	end
+
+	DisableOtherWorkers("AutoWeekly")
+	BindCharacterReset(WeeklyRunner)
+
+	WeeklyRunner.Loop = Library:Loop(0.05, function()
+		if not IsActive() then return end
+
+		ClaimFinishedWeeklyQuests()
+		if not IsActive() then return end
+
+		local ids: { string } = {}
+		for id in weeklyQuestsState.Quests do
+			table.insert(ids, id)
+		end
+		table.sort(ids, function(a: string, b: string): boolean
+			return (tonumber(a) or 0) < (tonumber(b) or 0)
+		end)
+
+		local progressed = false
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
+			for _, id in ids do
+				local q = weeklyQuestsState.Quests[id]
+				if
+					not q.Finished
+					and AreStatsTrainable(q.Type, q.Stats)
+					and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
+				then
+					if StepQuestObjective(
+						WeeklyRunner,
+						root,
+						humanoid,
+						q.Type,
+						q.Stats,
+						q.Goal,
+						q.Current
+					) then
+						progressed = true
+						break
+					end
+				end
+			end
+		end
+
+		if not progressed and IsActive() then
+			RestoreOrigin(WeeklyRunner)
+			task.wait(0.45)
 		end
 	end)
 end
@@ -771,6 +2004,36 @@ Training:AddToggle("UpgradeStat", {
 
 Training:AddBlank(3)
 SetUpgradeInfo = CreateInfoLabel(Training)
+
+local Quests = Tabs.Main:AddRightGroupbox("QUESTS")
+
+Quests:AddDropdown("SelectedQuestNpc", {
+	Values = GetQuestDropdownValues(),
+	Text = "Target",
+	Callback = UpdateQuestInfo,
+	Default = "Auto"
+})
+
+Quests:AddToggle("AutoQuest", {
+	Text = "Auto Quests",
+	Callback = AutoQuest
+})
+
+Quests:AddBlank(3)
+SetQuestInfo = CreateInfoLabel(Quests)
+
+Quests:AddDivider()
+AddSubheader(Quests, "DAILY / WEEKLY QUESTS")
+
+Quests:AddToggle("AutoDaily", {
+	Text = "Daily Quests",
+	Callback = AutoDaily
+})
+
+Quests:AddToggle("AutoWeekly", {
+	Text = "Weekly Quests",
+	Callback = AutoWeekly
+})
 
 
 ThemeManager:SetLibrary(Library)
@@ -895,8 +2158,167 @@ Library:OnCharacter(function(character, CharacterMaid)
 end)
 
 
+Library:Spawn(function()
+	local ok, fetched = pcall(GeneralFunction.InvokeServer, GeneralFunction, "GetWeeklyQuests")
+	if
+		not Library.Unloaded
+		and ok
+		and type(fetched) == "table"
+		and type(fetched.Quests) == "table"
+	then
+		weeklyQuestsState = {
+			Ends = tonumber(fetched.Ends) or 0,
+			Quests = fetched.Quests
+		}
+		UpdateQuestInfo()
+	end
+end)
+
+Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, payload: any)
+	if eventName == "UpdateAllWeeklyQuests" then
+		if type(payload) == "table" and type(payload.Quests) == "table" then
+			weeklyQuestsState = {
+				Ends = tonumber(payload.Ends) or weeklyQuestsState.Ends,
+				Quests = payload.Quests
+			}
+			UpdateQuestInfo()
+		end
+	elseif eventName == "WQUpdate" and type(payload) == "table" then
+		for id, q in payload do
+			weeklyQuestsState.Quests[id] = q
+		end
+		UpdateQuestInfo()
+	elseif eventName == "UpdateAllDailyQuests" then
+		table.clear(dailyQuestsMirror)
+		if type(payload) == "table" and type(payload.Quests) == "table" then
+			for id, q in payload.Quests do
+				MergeDailyQuestUpdate(id, q)
+			end
+		end
+		SyncDailyQuestsMirror()
+		UpdateQuestInfo()
+	elseif eventName == "DQUpdate" and type(payload) == "table" then
+		for id, q in payload do
+			MergeDailyQuestUpdate(id, q)
+		end
+		UpdateQuestInfo()
+	elseif eventName == "Specific" and type(payload) == "table" then
+		local changed = false
+		if type(payload.Daily) == "table" then
+			for id, q in payload.Daily do
+				MergeDailyQuestUpdate(id, q)
+			end
+			changed = true
+		end
+
+		if type(payload.Quest) == "table" and type(payload.Quest.NPCTbl) == "table" then
+			for npcName, q in payload.Quest.NPCTbl do
+				if type(q) == "table" then
+					npcProgressMirror[npcName] = {
+						Stage = tonumber(q[1]) or 1,
+						Progress = if type(q[2]) == "table" then table.clone(q[2]) else {},
+						Finished = q[3] == true
+					}
+					changed = true
+				end
+			end
+		end
+
+		if type(payload.QTurnIn) == "table" then
+			local turnIn = payload.QTurnIn
+			if type(turnIn.NPCName) == "string" then
+				if type(turnIn.Data) == "table" then
+					npcProgressMirror[turnIn.NPCName] = {
+						Stage = tonumber(turnIn.Data[1]) or 1,
+						Progress = if type(turnIn.Data[2]) == "table"
+							then table.clone(turnIn.Data[2])
+							else {},
+						Finished = turnIn.Data[3] == true
+					}
+				else
+					npcProgressMirror[turnIn.NPCName] = nil
+				end
+				changed = true
+			end
+		end
+
+		if type(payload.EndQuestWithoutNextQuest) == "table" then
+			local ended = payload.EndQuestWithoutNextQuest
+			if type(ended.NPCName) == "string" then
+				npcProgressMirror[ended.NPCName] = nil
+				changed = true
+			end
+		end
+
+		if changed then
+			UpdateQuestInfo()
+		end
+	elseif eventName == "QUpdate" and type(payload) == "table" then
+		if type(payload.NPCTbl) == "table" then
+			for npcName, q in payload.NPCTbl do
+				if type(q) == "table" then
+					npcProgressMirror[npcName] = {
+						Stage = tonumber(q[1]) or 1,
+						Progress = if type(q[2]) == "table" then table.clone(q[2]) else {},
+						Finished = q[3] == true
+					}
+				end
+			end
+		end
+		UpdateQuestInfo()
+	elseif eventName == "QRemove" and type(payload) == "table" then
+		if type(payload.NPCName) == "string" then
+			npcProgressMirror[payload.NPCName] = nil
+		end
+		UpdateQuestInfo()
+	elseif
+		(eventName == "QAdded" or eventName == "QAddedFromPause")
+		and type(payload) == "table"
+	then
+		if type(payload.NameData) == "string" then
+			npcProgressMirror[payload.NameData] = nil
+		end
+		UpdateQuestInfo()
+	elseif eventName == "QBegin" then
+		table.clear(npcProgressMirror)
+		UpdateQuestInfo()
+	end
+end))
+
+do
+	local npcsFolder = Workspace:FindFirstChild("NPCs")
+	if npcsFolder then
+		local function SyncNpcDropdown(): ()
+			Elevate()
+			local values = GetQuestDropdownValues()
+			local dropdown = Options.SelectedQuestNpc
+			if dropdown then
+				dropdown:SetValues(values)
+				if not table.find(values, dropdown.Value) then
+					dropdown:SetValue("Auto")
+				end
+			end
+			UpdateQuestInfo()
+		end
+
+		Maid:GiveTask(npcsFolder.ChildAdded:Connect(SyncNpcDropdown))
+		Maid:GiveTask(npcsFolder.ChildRemoved:Connect(SyncNpcDropdown))
+	end
+end
+
 Library:Loop(0.4, function()
 	UpdateTrainingInfo()
 	UpdateUpgradeInfo()
+	UpdateQuestInfo()
 end)
+
+Library:Loop(1.5, function()
+	local claimed = ClaimFinishedDailyQuests() + ClaimFinishedWeeklyQuests()
+	if claimed > 0 and not Library.Unloaded then
+		UpdateQuestInfo()
+	end
+end)
+
+SyncDailyQuestsMirror()
+UpdateQuestInfo()
 UpdateWatermark()

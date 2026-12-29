@@ -807,7 +807,7 @@ SaveManager:LoadAutoloadConfig()
 local Maid = Library.Maid.new()
 
 Library:Spawn(function()
-	local connection = getconnection(Players.LocalPlayer.Idled, 1)
+	local connection = getconnections(Players.LocalPlayer.Idled)[1]
 	if connection and connection.Enabled then
 		connection:Disable()
 

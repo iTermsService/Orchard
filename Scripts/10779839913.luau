@@ -314,7 +314,8 @@ local SetTrainingInfo: InfoLabelSetter?
 local SetUpgradeInfo: InfoLabelSetter?
 local SetQuestInfo: InfoLabelSetter?
 local SetClassInfo: InfoLabelSetter?
-local SetCollectibleInfo: InfoLabelSetter?
+local SetCrateInfo: InfoLabelSetter?
+local SetFruitInfo: InfoLabelSetter?
 
 local ShowWatermark: ValueControl<boolean>
 local WatermarkInfo: ValueControl<WatermarkSelection>
@@ -474,6 +475,8 @@ local function FormatInfoLine(title: string, value: string?, color: Color3?): st
 	return FormatRichLine(title, string.format('<font color="%s">%s</font>', hex, text))
 end
 
+local titleLabels: { TextLabel } = {}
+
 local function StyleTitleLabel(label: TextLabel, title: string): ()
 	label.RichText = false
 	label.Text = string.upper(title)
@@ -485,6 +488,30 @@ local function StyleTitleLabel(label: TextLabel, title: string): ()
 		entry.Properties.TextColor3 = "AccentColor"
 	else
 		Library:AddToRegistry(label, { TextColor3 = "AccentColor" })
+	end
+
+	if not table.find(titleLabels, label) then
+		table.insert(titleLabels, label)
+	end
+end
+
+local function RestyleTitleLabels(): ()
+	Elevate()
+	for _, label in titleLabels do
+		if label.Parent then
+			label.FontFace = Font.new(label.FontFace.Family, Enum.FontWeight.Bold)
+		end
+	end
+end
+
+local baseSetFont = Library.SetFont
+if type(baseSetFont) == "function" then
+	Library.SetFont = function(self, font)
+		local ok = baseSetFont(self, font)
+		if ok then
+			RestyleTitleLabels()
+		end
+		return ok
 	end
 end
 
@@ -2099,16 +2126,10 @@ local function UpdateClassInfo(): ()
 	SetClassInfo(table.concat(lines, "\n"))
 end
 
-local function UpdateCollectibleInfo(): ()
-	if not SetCollectibleInfo then return end
+local function UpdateCrateInfo(): ()
+	if not SetCrateInfo then return end
 
 	local crateCount = #GetChikaraCrates()
-	local worldFruit = GetWorldDevilFruit()
-	local worldItem = (worldFruit and Fruit.Items[worldFruit.id]) :: FruitItem?
-	local data = PlayerDataClient.Data
-	local equippedId = if type(data) == "table" then tostring(data.Fruit or "0") else "0"
-	local equippedItem = Fruit.Items[equippedId] :: FruitItem?
-
 	local cratesLine = FormatRichLine(
 		"Crates",
 		string.format(
@@ -2117,6 +2138,18 @@ local function UpdateCollectibleInfo(): ()
 			crateCount
 		)
 	)
+	SetCrateInfo(cratesLine)
+end
+
+local function UpdateFruitInfo(): ()
+	if not SetFruitInfo then return end
+
+	local worldFruit = GetWorldDevilFruit()
+	local worldItem = (worldFruit and Fruit.Items[worldFruit.id]) :: FruitItem?
+	local data = PlayerDataClient.Data
+	local equippedId = if type(data) == "table" then tostring(data.Fruit or "0") else "0"
+	local equippedItem = Fruit.Items[equippedId] :: FruitItem?
+
 	local worldLine = FormatInfoLine(
 		"Devil Fruit",
 		worldFruit and worldFruit.animeName,
@@ -2127,8 +2160,7 @@ local function UpdateCollectibleInfo(): ()
 		if equippedItem then GetFruitName(equippedId, equippedItem) else nil,
 		equippedItem and equippedItem.RarityColor
 	)
-
-	SetCollectibleInfo(cratesLine .. "\n" .. worldLine .. "\n" .. equippedLine)
+	SetFruitInfo(worldLine .. "\n" .. equippedLine)
 end
 
 
@@ -2949,7 +2981,11 @@ local function SyncCollectibleWorker(): ()
 			end
 			ClaimWorldTarget(target, isFruit, IsActive)
 			if IsActive() then
-				UpdateCollectibleInfo()
+				if isFruit then
+					UpdateFruitInfo()
+				else
+					UpdateCrateInfo()
+				end
 			end
 			return
 		end
@@ -3003,7 +3039,6 @@ do
 
 	Training:AddDropdown("Stat", {
 		Values = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed" },
-		Text = "Select a Stat",
 		Callback = UpdateTrainingInfo,
 		Default = "Strength"
 	})
@@ -3022,7 +3057,6 @@ do
 	Training:AddDropdown("UpgradeStats", {
 		Values = UPGRADE_STATS,
 		AllowNull = true,
-		Text = "Upgrade Stats",
 		Multi = true,
 		Callback = UpdateUpgradeInfo,
 		Default = { "Strength" }
@@ -3043,7 +3077,6 @@ do
 
 	Quests:AddDropdown("QuestTarget", {
 		Values = GetQuestTargets(),
-		Text = "Target",
 		Callback = UpdateQuestInfo,
 		Default = "Auto"
 	})
@@ -3085,20 +3118,25 @@ end
 
 
 do
-	local Collectibles = Tabs.Main:AddRightGroupbox("WORLD COLLECTIBLES")
+	local Collectibles = Tabs.Main:AddRightGroupbox("CHIKARA CRATES")
 
 	Collectibles:AddToggle("AutoClaimCrates", {
 		Text = "Auto Claim Crates",
 		Callback = SyncCollectibleWorker
 	})
 
+	Collectibles:AddBlank(3)
+	SetCrateInfo = CreateInfoLabel(Collectibles)
+
+	Collectibles:AddDivider()
+	AddSubheader(Collectibles, "DEVIL FRUITS")
+
 	Collectibles:AddDropdown("SelectedFruits", {
 		Values = GetFruitNames(),
 		AllowNull = true,
-		Text = "Target Fruits",
 		Multi = true,
 		Searchable = true,
-		Callback = UpdateCollectibleInfo
+		Callback = UpdateFruitInfo
 	})
 
 	Collectibles:AddToggle("AutoClaimFruits", {
@@ -3107,7 +3145,7 @@ do
 	})
 
 	Collectibles:AddBlank(3)
-	SetCollectibleInfo = CreateInfoLabel(Collectibles)
+	SetFruitInfo = CreateInfoLabel(Collectibles)
 end
 
 
@@ -3146,7 +3184,6 @@ do
 	WatermarkInfo = WatermarkSettings:AddDropdown("WatermarkInfo", {
 		Values = { "Time", "Elapsed" },
 		AllowNull = true,
-		Text = "Watermark Info",
 		Multi = true,
 		Callback = UpdateWatermark
 	})
@@ -3169,6 +3206,7 @@ for _, tab in Tabs do
 	StyleGroupboxTitles(tab)
 end
 SaveManager:LoadAutoloadConfig()
+RestyleTitleLabels()
 
 
 local Maid = Library.Maid.new()
@@ -3329,8 +3367,11 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		if changed then
 			UpdateQuestInfo()
 		end
-		if payload.Fruit ~= nil or payload.Chikara ~= nil then
-			UpdateCollectibleInfo()
+		if payload.Chikara ~= nil then
+			UpdateCrateInfo()
+		end
+		if payload.Fruit ~= nil then
+			UpdateFruitInfo()
 		end
 	elseif
 		eventName == "Notify"
@@ -3396,7 +3437,8 @@ Library:Loop(0.4, function()
 	UpdateUpgradeInfo()
 	UpdateQuestInfo()
 	UpdateClassInfo()
-	UpdateCollectibleInfo()
+	UpdateCrateInfo()
+	UpdateFruitInfo()
 end)
 
 Library:Loop(1.5, function()
@@ -3409,5 +3451,6 @@ end)
 SyncDailyQuests()
 UpdateQuestInfo()
 UpdateClassInfo()
-UpdateCollectibleInfo()
+UpdateCrateInfo()
+UpdateFruitInfo()
 UpdateWatermark()

@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local ROOT =
@@ -25,7 +26,8 @@ local WeeklyQuestsConfig = require(Configs:WaitForChild("WeeklyQuests"))
 local Client = ReplicatedStorage:WaitForChild("Client")
 local Controllers = Client:WaitForChild("Controllers")
 local Interface = Client:WaitForChild("Game"):WaitForChild("Interface")
-local AutoRejoinController = require(Controllers:WaitForChild("AutoRejoinController"))
+local AutoRejoinControllerModule = Controllers:WaitForChild("AutoRejoinController")
+local AutoRejoinController = require(AutoRejoinControllerModule)
 local TrainingGuideController = require(Controllers:WaitForChild("TrainingGuideController"))
 local BattlePass = require(Interface:WaitForChild("BattlePass"))
 local CategoryModule = require(Interface:WaitForChild("CategoryModule"))
@@ -90,6 +92,97 @@ local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
 
 local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly" }
 
+local COLOR_HEADER = "#94A3B8"
+local COLOR_LABEL = "#7D8590"
+local COLOR_VALUE = "#E2E8F0"
+local COLOR_MUTED = "#5A636E"
+local COLOR_SUCCESS = "#6BCB77"
+local COLOR_ACTION = "#79C0FF"
+
+local CHAMPION_NAMES: { [string]: string } = {
+	["1"] = "Levi",
+	["2"] = "Sakura",
+	["3"] = "Piccolo",
+	["4"] = "All Might",
+	["5"] = "Killua",
+	["6"] = "Sanji",
+	["7"] = "Jotaro",
+	["8"] = "Luffy",
+	["9"] = "Kaneki",
+	["10"] = "Deku",
+	["11"] = "Yami",
+	["12"] = "Jiraiya",
+	["13"] = "Vegeta",
+	["14"] = "Naruto",
+	["15"] = "Boros",
+	["16"] = "Tanjiro",
+	["17"] = "Ichigo (Hollow Mask)",
+	["18"] = "Goku (SSJB)",
+	["19"] = "Madara",
+	["20"] = "Shanks",
+	["21"] = "Kirito (Aincrad)",
+	["22"] = "Endeavor",
+	["23"] = "Sasuke",
+	["24"] = "Itachi",
+	["25"] = "Genos",
+	["26"] = "Asta",
+	["27"] = "Meliodas",
+	["28"] = "Gon",
+	["29"] = "Asuna",
+	["30"] = "Escanor (The One)",
+	["31"] = "Shinra",
+	["32"] = "Mihawk",
+	["33"] = "Kakashi",
+	["34"] = "Eren",
+	["35"] = "Marco",
+	["36"] = "Uraraka",
+	["37"] = "Rock Lee",
+	["38"] = "Zenitsu",
+	["39"] = "Bakugo",
+	["40"] = "Rengoku",
+	["41"] = "Bercouli",
+	["42"] = "Eugeo",
+	["43"] = "Akaza",
+	["45"] = "Aizawa",
+	["46"] = "Pain",
+	["47"] = "Vegeta (UE)",
+	["48"] = "Nezuko",
+	["49"] = "Gilgamesh",
+	["50"] = "Giorno",
+	["51"] = "Majin Buu",
+	["52"] = "Mirio",
+	["53"] = "Hawks",
+	["54"] = "Goku Black (SSJR)",
+	["56"] = "Shinobu",
+	["57"] = "Giyu",
+	["58"] = "Itadori",
+	["59"] = "Yoriichi",
+	["60"] = "Goku (Drip)",
+	["61"] = "Gojo",
+	["62"] = "Deku (OFA 100%)",
+	["63"] = "Naruto (KCM)",
+	["64"] = "Broly (FPSSJ)",
+	["65"] = "Goku (MUI)",
+	["66"] = "Luffy (Snakeman)",
+	["67"] = "Rimuru (Demon Lord)",
+	["68"] = "Aizen",
+	["69"] = "Eren (S4)",
+	["70"] = "Uzui",
+	["71"] = "Gyutaro",
+	["72"] = "Natsu",
+	["73"] = "Nicholas",
+	["74"] = "Cha Hae-In",
+	["75"] = "Baek Yoonho",
+	["76"] = "Beru",
+	["77"] = "Sung Jinwoo",
+	["78"] = "Igris",
+	["79"] = "Baran",
+	["80"] = "Tanjiro (Mask)",
+	["81"] = "Inosuke",
+	["82"] = "Kokushibo",
+	["83"] = "All For One"
+}
+
 
 type Champion = {
 	Name: string,
@@ -118,7 +211,7 @@ type QuestStage = {
 	}?
 }
 
-type NpcQuestEntry = {
+type NPCQuest = {
 	npc: string,
 	status: string,
 	objectiveText: string,
@@ -139,7 +232,7 @@ type TimedQuest = {
 	Finished: boolean
 }
 
-type WeeklyQuestsState = {
+type WeeklyState = {
 	Ends: number,
 	Quests: { [string]: TimedQuest }
 }
@@ -150,7 +243,7 @@ type DragonOrb = {
 	clickDetector: ClickDetector
 }
 
-type NpcProgressSnapshot = {
+type NPCProgress = {
 	Stage: number,
 	Progress: { number },
 	Finished: boolean
@@ -278,8 +371,8 @@ end
 
 
 local function FormatColor(color: Color3?): string
-	if typeof(color) ~= "Color3" then return "#FFFFFF" end
-	if color.R == 0 and color.G == 0 and color.B == 0 then return "#CBD5E1" end
+	if typeof(color) ~= "Color3" then return COLOR_VALUE end
+	if color.R == 0 and color.G == 0 and color.B == 0 then return COLOR_VALUE end
 
 	if 0.299 * color.R + 0.587 * color.G + 0.114 * color.B < 0.38 then
 		local h, s, v = color:ToHSV()
@@ -297,13 +390,20 @@ local function EscapeRichText(text: string): string
 	}))
 end
 
-local function FormatInfoLine(title: string, value: string?, color: Color3?): string
-	local hex = if value then FormatColor(color) else "#8B949E"
+local function FormatRichLine(title: string, valueHtml: string): string
 	return string.format(
-		'<font color="#8B949E">%s:</font> <font color="%s">%s</font>',
+		'<font color="%s">%s:</font> %s',
+		COLOR_LABEL,
 		EscapeRichText(title),
-		hex,
-		EscapeRichText(value or "None")
+		valueHtml
+	)
+end
+
+local function FormatInfoLine(title: string, value: string?, color: Color3?): string
+	local hex = if value then FormatColor(color) else COLOR_MUTED
+	return FormatRichLine(
+		title,
+		string.format('<font color="%s">%s</font>', hex, EscapeRichText(value or "None"))
 	)
 end
 
@@ -320,7 +420,8 @@ local function StyleGroupboxTitles(tab): ()
 			if child:IsA("TextLabel") and child.Text == title then
 				child.RichText = true
 				child.Text = string.format(
-					'<font color="#94A3B8"><b>%s</b></font>',
+					'<font color="%s"><b>%s</b></font>',
+					COLOR_HEADER,
 					EscapeRichText(string.upper(title))
 				)
 				break
@@ -335,7 +436,8 @@ local function AddSubheader(groupbox, title: string): ()
 	local label = groupbox:AddLabel("", false).TextLabel
 	label.RichText = true
 	label.Text = string.format(
-		'<font color="#94A3B8"><b>%s</b></font>',
+		'<font color="%s"><b>%s</b></font>',
+		COLOR_HEADER,
 		EscapeRichText(string.upper(title))
 	)
 end
@@ -381,23 +483,31 @@ local function CreateInfoLabel(groupbox): InfoLabelSetter
 end
 
 
+local function GetChampionName(id: string?, champion: Champion?): string?
+	if id and CHAMPION_NAMES[id] then
+		return CHAMPION_NAMES[id]
+	end
+	return champion and champion.Name
+end
+
 local function GetBestChampionForTraining(
 	stat: string,
 	hasZone: boolean
-): (Champion?, number?, number)
+): (Champion?, number?, number, string?)
 	local data = PlayerDataClient.Data
 	local inventory = data and data.Champions
 	if type(inventory) ~= "table" then
-		return nil, nil, 0
+		return nil, nil, 0, nil
 	end
 
 	local includeSword = stat == "Durability" and hasZone
-	local bestChampion, bestIndex
+	local bestChampion, bestIndex, bestId
 	local bestScore, bestCoefficient = 0, 0
 
 	for index, entry in inventory do
-		local id = type(entry) == "table" and entry[1]
-		local champion = id and Champions.Items[tostring(id)]
+		local rawId = type(entry) == "table" and entry[1]
+		local id = if rawId ~= nil then tostring(rawId) else nil
+		local champion = id and Champions.Items[id]
 		local trainer = champion and champion.Abilities and champion.Abilities.AutoTrainer
 		if type(trainer) ~= "table" then
 			continue
@@ -415,12 +525,12 @@ local function GetBestChampionForTraining(
 
 		-- Equal combined scores favor the stronger Durability bonus.
 		if score > bestScore or (score == bestScore and coefficient > bestCoefficient) then
-			bestChampion, bestIndex = champion, index
+			bestChampion, bestIndex, bestId = champion, index, id
 			bestScore, bestCoefficient = score, coefficient
 		end
 	end
 
-	return bestChampion, bestIndex, bestScore
+	return bestChampion, bestIndex, bestScore, bestId
 end
 
 local function IsInDurabilityZone(position: Vector3): boolean
@@ -730,13 +840,13 @@ local function StepTraining(
 	TrainStat(stat)
 end
 
-local dailyQuestsMirror: { [string]: TimedQuest } = {}
-local weeklyQuestsState: WeeklyQuestsState = { Ends = 0, Quests = {} }
-local npcProgressMirror: { [string]: NpcProgressSnapshot } = {}
+local dailyQuests: { [string]: TimedQuest } = {}
+local weeklyQuests: WeeklyState = { Ends = 0, Quests = {} }
+local npcProgress: { [string]: NPCProgress } = {}
 local claimingDaily = false
 local claimingWeekly = false
 
-local function GetDailyQuestsListFrame(): Instance?
+local function GetDailyList(): Instance?
 	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	local main = playerGui and playerGui:FindFirstChild("Main")
 	local category = main and main:FindFirstChild("Category")
@@ -746,8 +856,8 @@ local function GetDailyQuestsListFrame(): Instance?
 	return container and container:FindFirstChild("List")
 end
 
-local function SyncDailyQuestClaimUI(id: string): ()
-	local list = GetDailyQuestsListFrame()
+local function SyncDailyClaimUI(id: string): ()
+	local list = GetDailyList()
 	local row = list and list:FindFirstChild(id)
 	if row then
 		local desc = row:FindFirstChild("Desc")
@@ -807,20 +917,20 @@ local function SyncDailyQuestClaimUI(id: string): ()
 	end
 end
 
-local function SyncWeeklyQuestClaimUI(id: string, questData: TimedQuest): ()
+local function SyncWeeklyClaimUI(id: string, questData: TimedQuest): ()
 	pcall(WeeklyQuests.Update, { [id] = questData })
 	pcall(NotifModule.Notify, "+ " .. tostring(WeeklyQuestsConfig.XP) .. " XP")
 	pcall(BattlePass.Update, BattlePass)
 end
 
-local function MergeDailyQuestUpdate(id: string, update: any): ()
+local function UpdateDailyQuest(id: string, update: any): ()
 	if type(update) ~= "table" then return end
 
 	local data = PlayerDataClient.Data
 	local dailyData = data and data.DailyQuests
 	local savedQuests = type(dailyData) == "table" and dailyData.Quests
 	local saved = type(savedQuests) == "table" and savedQuests[id] or nil
-	local existing = dailyQuestsMirror[id]
+	local existing = dailyQuests[id]
 
 	local questType = if type(update.Type) == "string"
 		then update.Type
@@ -856,7 +966,7 @@ local function MergeDailyQuestUpdate(id: string, update: any): ()
 
 	local finished = update.Finished == true or (existing ~= nil and existing.Finished)
 
-	dailyQuestsMirror[id] = {
+	dailyQuests[id] = {
 		Id = id,
 		Type = questType,
 		Stats = stats,
@@ -866,17 +976,17 @@ local function MergeDailyQuestUpdate(id: string, update: any): ()
 	}
 end
 
-local function SyncDailyQuestsMirror(): ()
+local function SyncDailyQuests(): ()
 	local data = PlayerDataClient.Data
 	local savedDaily = data and data.DailyQuests
 	local quests = type(savedDaily) == "table" and savedDaily.Quests
 	if type(quests) ~= "table" then return end
 
-	local listFrame = GetDailyQuestsListFrame()
+	local listFrame = GetDailyList()
 
 	for id, q in quests do
 		if type(q) ~= "table" then continue end
-		local existing = dailyQuestsMirror[id]
+		local existing = dailyQuests[id]
 		local current = if type(q.Current) == "table" then table.clone(q.Current) else {}
 		if existing then
 			for idx, val in existing.Current do
@@ -955,11 +1065,11 @@ local function SyncDailyQuestsMirror(): ()
 			end
 		end
 
-		dailyQuestsMirror[id] = entry
+		dailyQuests[id] = entry
 	end
 end
 
-local function IsObjectiveComplete(
+local function IsQuestComplete(
 	questType: string,
 	statsList: { string }?,
 	goalList: { number }?,
@@ -984,7 +1094,7 @@ local function IsObjectiveComplete(
 	return (tonumber(currentList and currentList[1]) or 0) >= (tonumber(goalList[1]) or 0)
 end
 
-local function AreStatsTrainable(questType: string, statsList: { string }?): boolean
+local function IsTrainableQuest(questType: string, statsList: { string }?): boolean
 	if questType ~= "Stat" and questType ~= "Increment" then
 		return false
 	end
@@ -1001,7 +1111,7 @@ local function AreStatsTrainable(questType: string, statsList: { string }?): boo
 	return true
 end
 
-local function IsDragonOrbDailyQuest(id: string, quest: TimedQuest): boolean
+local function IsDragonOrbQuest(id: string, quest: TimedQuest): boolean
 	if quest.Type ~= "HiddenObject" then return false end
 
 	local data = PlayerDataClient.Data
@@ -1012,7 +1122,7 @@ local function IsDragonOrbDailyQuest(id: string, quest: TimedQuest): boolean
 		and questDict.Object.Name == "Dragon Orb"
 end
 
-local function GetWorldDragonOrbs(): { DragonOrb }
+local function GetDragonOrbs(): { DragonOrb }
 	local orbs: { DragonOrb } = {}
 	local mouseIgnore = Workspace:FindFirstChild("MouseIgnore")
 	if not mouseIgnore then return orbs end
@@ -1034,10 +1144,10 @@ local function GetWorldDragonOrbs(): { DragonOrb }
 	return orbs
 end
 
-local function ClaimNextDragonOrb(isActive: () -> boolean): boolean
+local function ClaimDragonOrb(isActive: () -> boolean): boolean
 	if type(fireclickdetector) ~= "function" then return false end
 
-	local orbs = GetWorldDragonOrbs()
+	local orbs = GetDragonOrbs()
 	if #orbs == 0 then return false end
 
 	local character = Players.LocalPlayer.Character
@@ -1064,13 +1174,13 @@ local function ClaimNextDragonOrb(isActive: () -> boolean): boolean
 	return chosen.model.Parent == nil
 end
 
-local function GetCurrentDimensionQuestNpcs(): { string }
-	local npcsFolder = Workspace:FindFirstChild("NPCs")
-	if not npcsFolder then return {} end
+local function GetQuestNPCs(): { string }
+	local npcs = Workspace:FindFirstChild("NPCs")
+	if not npcs then return {} end
 
 	local list: { string } = {}
 	for _, npcName in QUEST_NPCS do
-		if npcsFolder:FindFirstChild(npcName) then
+		if npcs:FindFirstChild(npcName) then
 			table.insert(list, npcName)
 		end
 	end
@@ -1078,16 +1188,16 @@ local function GetCurrentDimensionQuestNpcs(): { string }
 	return list
 end
 
-local function GetQuestDropdownValues(): { string }
+local function GetQuestTargets(): { string }
 	local values = { "Auto" }
-	for _, npcName in GetCurrentDimensionQuestNpcs() do
+	for _, npcName in GetQuestNPCs() do
 		table.insert(values, npcName)
 	end
 
 	return values
 end
 
-local function CountNumericStages(npcTable: { [any]: any }): number
+local function CountStages(npcTable: { [any]: any }): number
 	local count = 0
 	for k, v in npcTable do
 		if type(v) == "table" and tonumber(k) ~= nil then
@@ -1116,26 +1226,28 @@ local function FormatStageProgress(
 		for idx, statName in statsList do
 			local cur = tonumber(progress and progress[idx]) or 0
 			local goal = tonumber(goalList[idx]) or 0
-			local curText = ShortNumber.abr(cur)
-			local goalText = ShortNumber.abr(goal)
+			local curText = EscapeRichText(ShortNumber.abr(cur))
+			local goalText = EscapeRichText(ShortNumber.abr(goal))
 			local singleSword = npcName == "Sword Master" and #statsList == 1
+			local countColor = if cur >= goal then COLOR_SUCCESS else COLOR_VALUE
 			local body: string
 
-			if cur >= goal then
-				local text = if singleSword
-					then string.format("%s/%s", curText, goalText)
-					else string.format("%s %s/%s", statName, curText, goalText)
-				body = string.format('<font color="#6BCB77">%s</font>', EscapeRichText(text))
-			elseif singleSword then
-				body = EscapeRichText(string.format("%s/%s", curText, goalText))
+			if singleSword then
+				body = string.format(
+					'<font color="%s">%s/%s</font>',
+					countColor,
+					curText,
+					goalText
+				)
 			else
 				local hex = FormatColor(TrainingGuideController.ColourOf(statName))
 				body = string.format(
-					'<font color="%s">%s</font> %s/%s',
+					'<font color="%s">%s</font> <font color="%s">%s/%s</font>',
 					hex,
 					EscapeRichText(statName),
-					EscapeRichText(curText),
-					EscapeRichText(goalText)
+					countColor,
+					curText,
+					goalText
 				)
 			end
 
@@ -1145,7 +1257,7 @@ local function FormatStageProgress(
 		if #parts > 1 then
 			return "\n" .. table.concat(parts, "\n")
 		end
-		return " " .. (parts[1] or "")
+		return parts[1] or ""
 	end
 
 	local cur = tonumber(progress and progress[1]) or 0
@@ -1157,19 +1269,52 @@ local function FormatStageProgress(
 		local specialName = if stageData.Special == "Breathing Technique"
 			then "Sword Style"
 			else tostring(stageData.Special or "Special")
-		return string.format(" %s/%s %s Kills", curText, goalText, EscapeRichText(specialName))
+		return string.format(
+			'<font color="%s">%s/%s</font> <font color="%s">%s Kills</font>',
+			COLOR_VALUE,
+			curText,
+			goalText,
+			COLOR_LABEL,
+			EscapeRichText(specialName)
+		)
 	elseif qType == "Sword Kill" then
-		return string.format(" %s/%s Sword Kills", curText, goalText)
+		return string.format(
+			'<font color="%s">%s/%s</font> <font color="%s">Sword Kills</font>',
+			COLOR_VALUE,
+			curText,
+			goalText,
+			COLOR_LABEL
+		)
 	elseif qType == "Kill" then
-		return string.format(" %s/%s Player Kills", curText, goalText)
+		return string.format(
+			'<font color="%s">%s/%s</font> <font color="%s">Player Kills</font>',
+			COLOR_VALUE,
+			curText,
+			goalText,
+			COLOR_LABEL
+		)
 	elseif qType == "Boss" then
 		local bossLabel = if stageData.Boss and stageData.Boss ~= "Any"
 			then tostring(stageData.Boss)
 			else "Boss Kills"
-		return string.format(" %s/%s %s", curText, goalText, EscapeRichText(bossLabel))
+		return string.format(
+			'<font color="%s">%s/%s</font> <font color="%s">%s</font>',
+			COLOR_VALUE,
+			curText,
+			goalText,
+			COLOR_LABEL,
+			EscapeRichText(bossLabel)
+		)
 	elseif qType == "OpenChampion" then
 		local label = if goal == 1 then "Champion Roll" else "Champion Rolls"
-		return string.format(" %s/%s %s", curText, goalText, label)
+		return string.format(
+			'<font color="%s">%s/%s</font> <font color="%s">%s</font>',
+			COLOR_VALUE,
+			curText,
+			goalText,
+			COLOR_LABEL,
+			label
+		)
 	elseif qType == "VisitTrainingArea" then
 		local statsList = details.Stats or {}
 		local goalList = details.Goal or {}
@@ -1180,39 +1325,47 @@ local function FormatStageProgress(
 				done += 1
 			end
 		end
-		return string.format(" %d/%d Training Areas", done, #statsList)
+		return string.format(
+			'<font color="%s">%d/%d</font> <font color="%s">Training Areas</font>',
+			COLOR_VALUE,
+			done,
+			#statsList,
+			COLOR_LABEL
+		)
 	elseif qType == "TalkTo" then
 		return string.format(
-			" Talk to %s (%s/%s)",
-			EscapeRichText(tostring(stageData.NPCName or "")),
-			curText,
-			goalText
+			'<font color="%s">Talk to</font> <font color="%s">%s</font>',
+			COLOR_LABEL,
+			COLOR_VALUE,
+			EscapeRichText(tostring(stageData.NPCName or ""))
 		)
 	end
 
 	return string.format(
-		" %s (%s/%s)",
+		'<font color="%s">%s</font> <font color="%s">(%s/%s)</font>',
+		COLOR_VALUE,
 		EscapeRichText(tostring(stageData.Title or "")),
+		COLOR_LABEL,
 		curText,
 		goalText
 	)
 end
 
-local function EvaluateNpcQuests(): { NpcQuestEntry }
-	local items: { NpcQuestEntry } = {}
+local function GetNPCQuests(): { NPCQuest }
+	local items: { NPCQuest } = {}
 	local data = PlayerDataClient.Data
 	local savedQuests = data and data.Quests
 	if type(savedQuests) ~= "table" then
 		return items
 	end
 
-	for _, npcName in GetCurrentDimensionQuestNpcs() do
+	for _, npcName in GetQuestNPCs() do
 		local npcTable = Quests.Quests[npcName]
 		if type(npcTable) ~= "table" then continue end
 
-		local totalStages = CountNumericStages(npcTable)
+		local totalStages = CountStages(npcTable)
 		local rawSaved = savedQuests[npcName]
-		local snapshot = npcProgressMirror[npcName]
+		local snapshot = npcProgress[npcName]
 		local status = "Locked"
 		local objectiveText = "Locked"
 		local stageNum = 0
@@ -1243,11 +1396,11 @@ local function EvaluateNpcQuests(): { NpcQuestEntry }
 				stageData = npcTable[tostring(stageNum)] :: QuestStage?
 				canComplete = readyToTurnIn
 					or (stageData ~= nil
-						and AreStatsTrainable(stageData.Type, stageData.Details
+						and IsTrainableQuest(stageData.Type, stageData.Details
 							and stageData.Details.Stats))
 
 				if readyToTurnIn then
-					objectiveText = ' <font color="#6BCB77">Turn In</font>'
+					objectiveText = string.format('<font color="%s">Turn In</font>', COLOR_SUCCESS)
 				else
 					objectiveText = FormatStageProgress(npcName, stageData, progress)
 				end
@@ -1256,9 +1409,9 @@ local function EvaluateNpcQuests(): { NpcQuestEntry }
 			local reqLocked = false
 			local req = npcTable.Requirements
 			if type(req) == "table" and type(req.FinishQuest) == "table" then
-				local reqNpc = req.FinishQuest[1]
+				local reqNPC = req.FinishQuest[1]
 				local reqStage = tonumber(req.FinishQuest[2]) or 0
-				local reqSaved = savedQuests[reqNpc]
+				local reqSaved = savedQuests[reqNPC]
 				if type(reqSaved) ~= "table" or (tonumber(reqSaved[1]) or 1) <= reqStage then
 					reqLocked = true
 				end
@@ -1286,7 +1439,7 @@ local function EvaluateNpcQuests(): { NpcQuestEntry }
 				status = "Available"
 				stageData = npcTable["1"] :: QuestStage?
 				canComplete = stageData ~= nil
-					and AreStatsTrainable(stageData.Type, stageData.Details
+					and IsTrainableQuest(stageData.Type, stageData.Details
 						and stageData.Details.Stats)
 				objectiveText = "Not Started"
 			end
@@ -1308,7 +1461,7 @@ local function EvaluateNpcQuests(): { NpcQuestEntry }
 	return items
 end
 
-local function InteractWithNpc(
+local function InteractNPC(
 	maid,
 	root: BasePart,
 	humanoid: Humanoid,
@@ -1317,8 +1470,8 @@ local function InteractWithNpc(
 ): boolean
 	if type(fireclickdetector) ~= "function" then return false end
 
-	local npcsFolder = Workspace:FindFirstChild("NPCs")
-	local npcModel = npcsFolder and npcsFolder:FindFirstChild(npcName)
+	local npcs = Workspace:FindFirstChild("NPCs")
+	local npcModel = npcs and npcs:FindFirstChild(npcName)
 	local clickBox = npcModel and npcModel:FindFirstChild("ClickBox")
 	local clickDetector = clickBox and clickBox:FindFirstChildOfClass("ClickDetector")
 	if not clickBox or not clickBox:IsA("BasePart") or not clickDetector then
@@ -1343,21 +1496,21 @@ local function InteractWithNpc(
 	return true
 end
 
-local function ClaimFinishedDailyQuests(): number
+local function ClaimDailyQuests(): number
 	if claimingDaily then return 0 end
 	claimingDaily = true
 
 	local claimed = 0
 	local okRun, err = pcall(function()
-		SyncDailyQuestsMirror()
+		SyncDailyQuests()
 
 		local data = PlayerDataClient.Data
 		local dailyData = data and data.DailyQuests
 		local savedQuests = type(dailyData) == "table" and dailyData.Quests
 
-		for id, q in dailyQuestsMirror do
+		for id, q in dailyQuests do
 			if Library.Unloaded then break end
-			if q.Finished or not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current) then
+			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
 				continue
 			end
 
@@ -1372,7 +1525,7 @@ local function ClaimFinishedDailyQuests(): number
 				if type(savedQuests) == "table" and type(savedQuests[id]) == "table" then
 					savedQuests[id].Finished = true
 				end
-				SyncDailyQuestClaimUI(id)
+				SyncDailyClaimUI(id)
 				claimed += 1
 			end
 		end
@@ -1386,15 +1539,15 @@ local function ClaimFinishedDailyQuests(): number
 	return claimed
 end
 
-local function ClaimFinishedWeeklyQuests(): number
+local function ClaimWeeklyQuests(): number
 	if claimingWeekly then return 0 end
 	claimingWeekly = true
 
 	local claimed = 0
 	local okRun, err = pcall(function()
-		for id, q in weeklyQuestsState.Quests do
+		for id, q in weeklyQuests.Quests do
 			if Library.Unloaded then break end
-			if q.Finished or not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current) then
+			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
 				continue
 			end
 
@@ -1406,7 +1559,7 @@ local function ClaimFinishedWeeklyQuests(): number
 			)
 			if ok and ret == 1 then
 				q.Finished = true
-				SyncWeeklyQuestClaimUI(id, q)
+				SyncWeeklyClaimUI(id, q)
 				claimed += 1
 			end
 		end
@@ -1420,7 +1573,7 @@ local function ClaimFinishedWeeklyQuests(): number
 	return claimed
 end
 
-local function StepQuestObjective(
+local function StepQuest(
 	maid,
 	root: BasePart,
 	humanoid: Humanoid,
@@ -1495,18 +1648,15 @@ local function UpdateTrainingInfo(): ()
 		zone = nil
 	end
 
-	local champion = GetBestChampionForTraining(stat, zone ~= nil)
-	local zoneText = zone
-		and string.format("%s (x%s)", zone.areaName, ShortNumber.abr(zone.multiply))
-
+	local champion, _, _, championId = GetBestChampionForTraining(stat, zone ~= nil)
 	local zoneLine = FormatInfoLine(
 		"Zone",
-		zoneText,
+		zone and zone.areaName,
 		zone and TrainingGuideController.ColourOf(stat)
 	)
 	local championLine = FormatInfoLine(
 		"Champion",
-		champion and champion.Name,
+		GetChampionName(championId, champion),
 		champion and champion.RarityColor
 	)
 	SetTrainingInfo(zoneLine .. "\n" .. championLine)
@@ -1516,78 +1666,124 @@ local function UpdateUpgradeInfo(): ()
 	if not SetUpgradeInfo then return end
 
 	local selected = Options.UpgradeStats.Value
-	local lines = {}
+	local lines: { string } = {}
 
 	for _, stat in UPGRADE_STATS do
 		if not selected[stat] then continue end
 		local info = GetStatUpgradeInfo(stat)
 		if not info then continue end
 
-		local value = if info.atCap
-			then string.format("x%s (MAX)", ShortNumber.abr(info.multiplier))
-			else string.format(
-				"x%s (%s %s)",
-				ShortNumber.abr(info.multiplier),
-				ShortNumber.abr(info.cost),
-				info.currencyLabel
+		local multText = "x" .. ShortNumber.abr(info.multiplier)
+		local costText = string.format("%s %s", ShortNumber.abr(info.cost), info.currencyLabel)
+		local valueHtml = if info.atCap
+			then string.format(
+				'<font color="%s">%s</font> <font color="%s">MAX</font>',
+				COLOR_VALUE,
+				EscapeRichText(multText),
+				COLOR_SUCCESS
 			)
-		local color = if info.atCap or info.canAfford
-			then Color3.fromRGB(107, 203, 119)
-			else Color3.fromRGB(203, 213, 225)
-		table.insert(lines, FormatInfoLine(stat, value, color))
+			else string.format(
+				'<font color="%s">%s</font> <font color="%s">(%s)</font>',
+				if info.canAfford then COLOR_SUCCESS else COLOR_VALUE,
+				EscapeRichText(multText),
+				if info.canAfford then COLOR_LABEL else COLOR_MUTED,
+				EscapeRichText(costText)
+			)
+		table.insert(lines, FormatRichLine(stat, valueHtml))
 	end
 
-	SetUpgradeInfo(if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil))
+	SetUpgradeInfo(
+		if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil)
+	)
 end
 
 local function UpdateQuestInfo(): ()
 	if not SetQuestInfo then return end
 
-	local selected = Options.SelectedQuestNpc.Value
+	local selected = Options.QuestTarget.Value
 	local lines: { string } = {}
+	local totalNPCs = 0
+	local allCompleted = true
 
-	for _, item in EvaluateNpcQuests() do
-		if selected ~= "Auto" and item.npc ~= selected then
+	for _, item in GetNPCQuests() do
+		totalNPCs += 1
+		if item.status ~= "Completed" then
+			allCompleted = false
+		end
+
+		if selected == "Auto" then
+			if item.status == "Completed" or item.status == "Locked" then
+				continue
+			end
+		elseif item.npc ~= selected then
 			continue
 		end
 
-		local npcText = EscapeRichText(item.npc)
 		if item.status == "Completed" then
 			table.insert(
 				lines,
-				string.format(
-					'<font color="#6E7681">%s:</font> <font color="#6BCB77">Completed</font>',
-					npcText
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Completed</font>', COLOR_SUCCESS)
 				)
 			)
 		elseif item.status == "Locked" then
-			table.insert(lines, string.format('<font color="#6E7681">%s: Locked</font>', npcText))
-		elseif item.status == "Available" then
-			local color = if item.canComplete then "#79C0FF" else "#A5B1C2"
 			table.insert(
 				lines,
-				string.format('%s: <font color="%s">Not Started</font>', npcText, color)
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Locked</font>', COLOR_MUTED)
+				)
 			)
-		else
-			local color = if item.readyToTurnIn
-				then "#6BCB77"
-				elseif item.canComplete then "#79C0FF"
-				else "#C9D1D9"
+		elseif item.status == "Available" then
+			local color = if item.canComplete then COLOR_ACTION else COLOR_MUTED
 			table.insert(
 				lines,
-				string.format(
-					'%s: <font color="%s">%d/%d</font>',
-					npcText,
-					color,
-					item.stageNum,
-					item.totalStages
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Not Started</font>', color)
+				)
+			)
+		elseif item.readyToTurnIn then
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format(
+						'<font color="%s">Turn In</font> <font color="%s">(%d/%d)</font>',
+						COLOR_SUCCESS,
+						COLOR_MUTED,
+						item.stageNum,
+						item.totalStages
+					)
 				)
 			)
 			if selected ~= "Auto" then
-				table.insert(
-					lines,
-					string.format('<font color="#8B949E">Progress:</font>%s', item.objectiveText)
+				table.insert(lines, FormatRichLine("Progress", item.objectiveText))
+			end
+		else
+			local color = if item.canComplete then COLOR_ACTION else COLOR_VALUE
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format(
+						'<font color="%s">%d/%d</font>',
+						color,
+						item.stageNum,
+						item.totalStages
+					)
 				)
+			)
+			if selected ~= "Auto" then
+				local progressLine = if string.sub(item.objectiveText, 1, 1) == "\n"
+					then string.format(
+						'<font color="%s">Progress:</font>%s',
+						COLOR_LABEL,
+						item.objectiveText
+					)
+					else FormatRichLine("Progress", item.objectiveText)
+				table.insert(lines, progressLine)
 			end
 		end
 
@@ -1596,11 +1792,23 @@ local function UpdateQuestInfo(): ()
 		end
 	end
 
-	SetQuestInfo(if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Quests", nil))
+	if #lines == 0 then
+		if selected == "Auto" and totalNPCs > 0 and allCompleted then
+			SetQuestInfo(FormatRichLine(
+				"Quests",
+				string.format('<font color="%s">All Completed</font>', COLOR_SUCCESS)
+			))
+		else
+			SetQuestInfo(FormatInfoLine("Quests", nil))
+		end
+		return
+	end
+
+	SetQuestInfo(table.concat(lines, "\n"))
 end
 
 
-local function DisableOtherWorkers(active: string): ()
+local function StopOtherWorkers(active: string): ()
 	Elevate()
 	for _, name in EXCLUSIVE_WORKERS do
 		if name ~= active and Toggles[name] and Toggles[name].Value then
@@ -1609,7 +1817,7 @@ local function DisableOtherWorkers(active: string): ()
 	end
 end
 
-local function BindCharacterReset(maid): ()
+local function WatchCharacter(maid): ()
 	local lastCharacter = Players.LocalPlayer.Character
 	maid.Character = Library:OnCharacter(function(character, CharacterMaid, humanoid)
 		local function OnReset(): ()
@@ -1638,8 +1846,8 @@ local function AutoTrain(isEnabled: boolean): ()
 	origin = nil
 	if not isEnabled then return end
 
-	DisableOtherWorkers("TrainStat")
-	BindCharacterReset(Trainer)
+	StopOtherWorkers("TrainStat")
+	WatchCharacter(Trainer)
 
 	Trainer.Loop = Library:Loop(nil, function()
 		local character = Players.LocalPlayer.Character
@@ -1700,8 +1908,8 @@ local function AutoQuest(isEnabled: boolean): ()
 		return not Library.Unloaded and questSession == mySession
 	end
 
-	DisableOtherWorkers("AutoQuest")
-	BindCharacterReset(QuestRunner)
+	StopOtherWorkers("AutoQuest")
+	WatchCharacter(QuestRunner)
 
 	QuestRunner.Loop = Library:Loop(0.05, function()
 		if not IsActive() then return end
@@ -1713,15 +1921,15 @@ local function AutoQuest(isEnabled: boolean): ()
 			return
 		end
 
-		local selected = Options.SelectedQuestNpc.Value
-		local npcsFolder = Workspace:FindFirstChild("NPCs")
-		local chosen: NpcQuestEntry? = nil
+		local selected = Options.QuestTarget.Value
+		local npcs = Workspace:FindFirstChild("NPCs")
+		local chosen: NPCQuest? = nil
 
-		for _, item in EvaluateNpcQuests() do
+		for _, item in GetNPCQuests() do
 			if selected == "Auto" then
 				if item.status ~= "Completed" and item.status ~= "Locked" and item.canComplete then
 					if item.readyToTurnIn or item.status == "Available" then
-						local npcModel = npcsFolder and npcsFolder:FindFirstChild(item.npc)
+						local npcModel = npcs and npcs:FindFirstChild(item.npc)
 						local clickBox = npcModel and npcModel:FindFirstChild("ClickBox")
 						if clickBox and clickBox:FindFirstChildOfClass("ClickDetector") then
 							chosen = item
@@ -1745,7 +1953,7 @@ local function AutoQuest(isEnabled: boolean): ()
 		end
 
 		if chosen.status == "Available" or chosen.readyToTurnIn then
-			InteractWithNpc(QuestRunner, root, humanoid, chosen.npc, IsActive)
+			InteractNPC(QuestRunner, root, humanoid, chosen.npc, IsActive)
 			if IsActive() then
 				UpdateQuestInfo()
 				task.wait(0.45)
@@ -1754,8 +1962,8 @@ local function AutoQuest(isEnabled: boolean): ()
 		end
 
 		local stage = chosen.stageData
-		if stage and AreStatsTrainable(stage.Type, stage.Details and stage.Details.Stats) then
-			StepQuestObjective(
+		if stage and IsTrainableQuest(stage.Type, stage.Details and stage.Details.Stats) then
+			StepQuest(
 				QuestRunner,
 				root,
 				humanoid,
@@ -1787,18 +1995,18 @@ local function AutoDaily(isEnabled: boolean): ()
 		return not Library.Unloaded and dailySession == mySession
 	end
 
-	DisableOtherWorkers("AutoDaily")
-	BindCharacterReset(DailyRunner)
+	StopOtherWorkers("AutoDaily")
+	WatchCharacter(DailyRunner)
 
 	DailyRunner.Loop = Library:Loop(0.05, function()
 		if not IsActive() then return end
 
-		ClaimFinishedDailyQuests()
-		SyncDailyQuestsMirror()
+		ClaimDailyQuests()
+		SyncDailyQuests()
 		if not IsActive() then return end
 
 		local ids: { string } = {}
-		for id in dailyQuestsMirror do
+		for id in dailyQuests do
 			table.insert(ids, id)
 		end
 		table.sort(ids, function(a: string, b: string): boolean
@@ -1807,17 +2015,17 @@ local function AutoDaily(isEnabled: boolean): ()
 
 		local progressed = false
 		for _, id in ids do
-			local q = dailyQuestsMirror[id]
+			local q = dailyQuests[id]
 			if
 				not q.Finished
-				and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
-				and IsDragonOrbDailyQuest(id, q)
+				and not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current)
+				and IsDragonOrbQuest(id, q)
 			then
-				if ClaimNextDragonOrb(IsActive) then
+				if ClaimDragonOrb(IsActive) then
 					if IsActive() then
 						task.wait(0.15)
 						if IsActive() then
-							ClaimFinishedDailyQuests()
+							ClaimDailyQuests()
 							UpdateQuestInfo()
 						end
 					end
@@ -1833,13 +2041,13 @@ local function AutoDaily(isEnabled: boolean): ()
 			local root = character and character:FindFirstChild("HumanoidRootPart")
 			if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
 				for _, id in ids do
-					local q = dailyQuestsMirror[id]
+					local q = dailyQuests[id]
 					if
 						not q.Finished
-						and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
-						and AreStatsTrainable(q.Type, q.Stats)
+						and not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current)
+						and IsTrainableQuest(q.Type, q.Stats)
 					then
-						if StepQuestObjective(
+						if StepQuest(
 							DailyRunner,
 							root,
 							humanoid,
@@ -1878,17 +2086,17 @@ local function AutoWeekly(isEnabled: boolean): ()
 		return not Library.Unloaded and weeklySession == mySession
 	end
 
-	DisableOtherWorkers("AutoWeekly")
-	BindCharacterReset(WeeklyRunner)
+	StopOtherWorkers("AutoWeekly")
+	WatchCharacter(WeeklyRunner)
 
 	WeeklyRunner.Loop = Library:Loop(0.05, function()
 		if not IsActive() then return end
 
-		ClaimFinishedWeeklyQuests()
+		ClaimWeeklyQuests()
 		if not IsActive() then return end
 
 		local ids: { string } = {}
-		for id in weeklyQuestsState.Quests do
+		for id in weeklyQuests.Quests do
 			table.insert(ids, id)
 		end
 		table.sort(ids, function(a: string, b: string): boolean
@@ -1901,13 +2109,13 @@ local function AutoWeekly(isEnabled: boolean): ()
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
 			for _, id in ids do
-				local q = weeklyQuestsState.Quests[id]
+				local q = weeklyQuests.Quests[id]
 				if
 					not q.Finished
-					and AreStatsTrainable(q.Type, q.Stats)
-					and not IsObjectiveComplete(q.Type, q.Stats, q.Goal, q.Current)
+					and IsTrainableQuest(q.Type, q.Stats)
+					and not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current)
 				then
-					if StepQuestObjective(
+					if StepQuest(
 						WeeklyRunner,
 						root,
 						humanoid,
@@ -2005,32 +2213,32 @@ Training:AddToggle("UpgradeStat", {
 Training:AddBlank(3)
 SetUpgradeInfo = CreateInfoLabel(Training)
 
-local Quests = Tabs.Main:AddRightGroupbox("QUESTS")
+local QuestsBox = Tabs.Main:AddRightGroupbox("QUESTS")
 
-Quests:AddDropdown("SelectedQuestNpc", {
-	Values = GetQuestDropdownValues(),
+QuestsBox:AddDropdown("QuestTarget", {
+	Values = GetQuestTargets(),
 	Text = "Target",
 	Callback = UpdateQuestInfo,
 	Default = "Auto"
 })
 
-Quests:AddToggle("AutoQuest", {
+QuestsBox:AddToggle("AutoQuest", {
 	Text = "Auto Quests",
 	Callback = AutoQuest
 })
 
-Quests:AddBlank(3)
-SetQuestInfo = CreateInfoLabel(Quests)
+QuestsBox:AddBlank(3)
+SetQuestInfo = CreateInfoLabel(QuestsBox)
 
-Quests:AddDivider()
-AddSubheader(Quests, "DAILY / WEEKLY QUESTS")
+QuestsBox:AddDivider()
+AddSubheader(QuestsBox, "DAILY / WEEKLY QUESTS")
 
-Quests:AddToggle("AutoDaily", {
+QuestsBox:AddToggle("AutoDaily", {
 	Text = "Daily Quests",
 	Callback = AutoDaily
 })
 
-Quests:AddToggle("AutoWeekly", {
+QuestsBox:AddToggle("AutoWeekly", {
 	Text = "Weekly Quests",
 	Callback = AutoWeekly
 })
@@ -2110,27 +2318,105 @@ Library:Spawn(function()
 end)
 
 Library:Spawn(function()
-	local ping = debug.getupvalue(AutoRejoinController.Start, 3)
-	if ping == nil or isfunctionhooked(ping) then
-		return
+	local fakeInput = { UserInputType = Enum.UserInputType.MouseMovement }
+	local resetActivity: (() -> ())? = nil
+
+	local function HasConstants(fn: any, ...: string): boolean
+		if not debug or type(debug.getconstants) ~= "function" then
+			return false
+		end
+
+		local ok, constants = pcall(debug.getconstants, fn)
+		if not ok or type(constants) ~= "table" then
+			return false
+		end
+
+		for i = 1, select("#", ...) do
+			local target = select(i, ...)
+			if not table.find(constants, target) then
+				return false
+			end
+		end
+		return true
 	end
 
-	local original
-	original = hookfunction(ping, function(...)
-		local previous = debug.getupvalue(original, 2)
-		debug.setupvalue(original, 2, os.clock())
-		local result = table.pack(pcall(original, ...))
-		debug.setupvalue(original, 2, previous)
-
-		if not result[1] then
-			error(result[2], 0)
+	local function GetFunctionName(fn: any): string?
+		if not debug or type(debug.info) ~= "function" then
+			return nil
 		end
-		return table.unpack(result, 2, result.n)
-	end)
 
-	Maid:GiveTask(function()
-		if isfunctionhooked(ping) then
-			restorefunction(ping)
+		local ok, name = pcall(debug.info, fn, "n")
+		return if ok and type(name) == "string" then name else nil
+	end
+
+	local function GetActivityReset(): (() -> ())?
+		if type(getconnections) == "function" then
+			local ok, connections = pcall(getconnections, UserInputService.InputBegan)
+			if ok and type(connections) == "table" then
+				for _, connection in connections do
+					local fn = connection.Function
+					if type(fn) ~= "function" then continue end
+
+					local okEnv, env = pcall(getfenv, fn)
+					local sameScript = okEnv
+						and type(env) == "table"
+						and env.script == AutoRejoinControllerModule
+					if sameScript or HasConstants(fn, "MouseMovement", "Gamepad") then
+						return function()
+							pcall(fn, fakeInput)
+						end
+					end
+				end
+			end
+		end
+
+		if not debug or type(debug.getupvalues) ~= "function" then
+			return nil
+		end
+
+		local ok, upvalues = pcall(debug.getupvalues, AutoRejoinController.Start)
+		if not ok or type(upvalues) ~= "table" then
+			return nil
+		end
+
+		for _, upval in upvalues do
+			if type(upval) ~= "function" then continue end
+
+			if
+				HasConstants(upval, "MouseMovement", "Gamepad")
+				or GetFunctionName(upval) == "onInput"
+			then
+				return function()
+					pcall(upval, fakeInput)
+				end
+			end
+
+			if
+				type(debug.setupvalue) == "function"
+				and (HasConstants(upval, "ActivityPing") or GetFunctionName(upval) == "ping")
+			then
+				local okPing, pingUpvalues = pcall(debug.getupvalues, upval)
+				if okPing and type(pingUpvalues) == "table" then
+					for idx, value in pingUpvalues do
+						if type(value) == "number" then
+							return function()
+								pcall(debug.setupvalue, upval, idx, os.clock())
+							end
+						end
+					end
+				end
+			end
+		end
+
+		return nil
+	end
+
+	Library:Loop(30, function()
+		if not resetActivity then
+			resetActivity = GetActivityReset()
+		end
+		if resetActivity then
+			resetActivity()
 		end
 	end)
 end)
@@ -2166,7 +2452,7 @@ Library:Spawn(function()
 		and type(fetched) == "table"
 		and type(fetched.Quests) == "table"
 	then
-		weeklyQuestsState = {
+		weeklyQuests = {
 			Ends = tonumber(fetched.Ends) or 0,
 			Quests = fetched.Quests
 		}
@@ -2177,36 +2463,36 @@ end)
 Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, payload: any)
 	if eventName == "UpdateAllWeeklyQuests" then
 		if type(payload) == "table" and type(payload.Quests) == "table" then
-			weeklyQuestsState = {
-				Ends = tonumber(payload.Ends) or weeklyQuestsState.Ends,
+			weeklyQuests = {
+				Ends = tonumber(payload.Ends) or weeklyQuests.Ends,
 				Quests = payload.Quests
 			}
 			UpdateQuestInfo()
 		end
 	elseif eventName == "WQUpdate" and type(payload) == "table" then
 		for id, q in payload do
-			weeklyQuestsState.Quests[id] = q
+			weeklyQuests.Quests[id] = q
 		end
 		UpdateQuestInfo()
 	elseif eventName == "UpdateAllDailyQuests" then
-		table.clear(dailyQuestsMirror)
+		table.clear(dailyQuests)
 		if type(payload) == "table" and type(payload.Quests) == "table" then
 			for id, q in payload.Quests do
-				MergeDailyQuestUpdate(id, q)
+				UpdateDailyQuest(id, q)
 			end
 		end
-		SyncDailyQuestsMirror()
+		SyncDailyQuests()
 		UpdateQuestInfo()
 	elseif eventName == "DQUpdate" and type(payload) == "table" then
 		for id, q in payload do
-			MergeDailyQuestUpdate(id, q)
+			UpdateDailyQuest(id, q)
 		end
 		UpdateQuestInfo()
 	elseif eventName == "Specific" and type(payload) == "table" then
 		local changed = false
 		if type(payload.Daily) == "table" then
 			for id, q in payload.Daily do
-				MergeDailyQuestUpdate(id, q)
+				UpdateDailyQuest(id, q)
 			end
 			changed = true
 		end
@@ -2214,7 +2500,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		if type(payload.Quest) == "table" and type(payload.Quest.NPCTbl) == "table" then
 			for npcName, q in payload.Quest.NPCTbl do
 				if type(q) == "table" then
-					npcProgressMirror[npcName] = {
+					npcProgress[npcName] = {
 						Stage = tonumber(q[1]) or 1,
 						Progress = if type(q[2]) == "table" then table.clone(q[2]) else {},
 						Finished = q[3] == true
@@ -2228,7 +2514,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 			local turnIn = payload.QTurnIn
 			if type(turnIn.NPCName) == "string" then
 				if type(turnIn.Data) == "table" then
-					npcProgressMirror[turnIn.NPCName] = {
+					npcProgress[turnIn.NPCName] = {
 						Stage = tonumber(turnIn.Data[1]) or 1,
 						Progress = if type(turnIn.Data[2]) == "table"
 							then table.clone(turnIn.Data[2])
@@ -2236,7 +2522,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 						Finished = turnIn.Data[3] == true
 					}
 				else
-					npcProgressMirror[turnIn.NPCName] = nil
+					npcProgress[turnIn.NPCName] = nil
 				end
 				changed = true
 			end
@@ -2245,7 +2531,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		if type(payload.EndQuestWithoutNextQuest) == "table" then
 			local ended = payload.EndQuestWithoutNextQuest
 			if type(ended.NPCName) == "string" then
-				npcProgressMirror[ended.NPCName] = nil
+				npcProgress[ended.NPCName] = nil
 				changed = true
 			end
 		end
@@ -2257,7 +2543,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		if type(payload.NPCTbl) == "table" then
 			for npcName, q in payload.NPCTbl do
 				if type(q) == "table" then
-					npcProgressMirror[npcName] = {
+					npcProgress[npcName] = {
 						Stage = tonumber(q[1]) or 1,
 						Progress = if type(q[2]) == "table" then table.clone(q[2]) else {},
 						Finished = q[3] == true
@@ -2268,7 +2554,7 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		UpdateQuestInfo()
 	elseif eventName == "QRemove" and type(payload) == "table" then
 		if type(payload.NPCName) == "string" then
-			npcProgressMirror[payload.NPCName] = nil
+			npcProgress[payload.NPCName] = nil
 		end
 		UpdateQuestInfo()
 	elseif
@@ -2276,35 +2562,35 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		and type(payload) == "table"
 	then
 		if type(payload.NameData) == "string" then
-			npcProgressMirror[payload.NameData] = nil
+			npcProgress[payload.NameData] = nil
 		end
 		UpdateQuestInfo()
 	elseif eventName == "QBegin" then
-		table.clear(npcProgressMirror)
+		table.clear(npcProgress)
 		UpdateQuestInfo()
 	end
 end))
 
-do
-	local npcsFolder = Workspace:FindFirstChild("NPCs")
-	if npcsFolder then
-		local function SyncNpcDropdown(): ()
-			Elevate()
-			local values = GetQuestDropdownValues()
-			local dropdown = Options.SelectedQuestNpc
-			if dropdown then
-				dropdown:SetValues(values)
-				if not table.find(values, dropdown.Value) then
-					dropdown:SetValue("Auto")
-				end
-			end
-			UpdateQuestInfo()
-		end
+Library:Spawn(function()
+	local npcs = Workspace:FindFirstChild("NPCs")
+	if not npcs then return end
 
-		Maid:GiveTask(npcsFolder.ChildAdded:Connect(SyncNpcDropdown))
-		Maid:GiveTask(npcsFolder.ChildRemoved:Connect(SyncNpcDropdown))
+	local function SyncQuestTargets(): ()
+		Elevate()
+		local values = GetQuestTargets()
+		local dropdown = Options.QuestTarget
+		if dropdown then
+			dropdown:SetValues(values)
+			if not table.find(values, dropdown.Value) then
+				dropdown:SetValue("Auto")
+			end
+		end
+		UpdateQuestInfo()
 	end
-end
+
+	Maid:GiveTask(npcs.ChildAdded:Connect(SyncQuestTargets))
+	Maid:GiveTask(npcs.ChildRemoved:Connect(SyncQuestTargets))
+end)
 
 Library:Loop(0.4, function()
 	UpdateTrainingInfo()
@@ -2313,12 +2599,12 @@ Library:Loop(0.4, function()
 end)
 
 Library:Loop(1.5, function()
-	local claimed = ClaimFinishedDailyQuests() + ClaimFinishedWeeklyQuests()
+	local claimed = ClaimDailyQuests() + ClaimWeeklyQuests()
 	if claimed > 0 and not Library.Unloaded then
 		UpdateQuestInfo()
 	end
 end)
 
-SyncDailyQuestsMirror()
+SyncDailyQuests()
 UpdateQuestInfo()
 UpdateWatermark()

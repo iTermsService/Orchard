@@ -14,7 +14,9 @@ local Library = loadstring(game:HttpGet(ROOT .. "Library.lua"))()
 local ThemeManager = loadstring(game:HttpGet(ROOT .. "ThemeManager.lua"))()
 local SaveManager = loadstring(game:HttpGet(ROOT .. "SaveManager.lua"))()
 local Win32 = loadstring(
-	game:HttpGet("https://raw.githubusercontent.com/iTermsService/Orchard/refs/heads/main/API/Win32.luau")
+	game:HttpGet(
+		"https://raw.githubusercontent.com/iTermsService/Orchard/refs/heads/main/API/Win32.luau"
+	)
 )()
 
 local Configs = ReplicatedStorage:WaitForChild("Configs")
@@ -33,6 +35,7 @@ local ClassClient = require(Interface:WaitForChild("ClassClient"))
 local DialogueModule = require(Interface:WaitForChild("DialogueModule"))
 local NotifModule = require(Interface:WaitForChild("NotifModule"))
 local PlayerDataClient = require(Interface:WaitForChild("PlayerDataClient"))
+local SpecialsClient = require(Interface:WaitForChild("SpecialsClient"))
 local StatModuleClient = require(Interface:WaitForChild("StatModuleClient"))
 local StoreModule = require(Interface:WaitForChild("StoreModule"))
 local WeeklyQuests = require(Interface:WaitForChild("WeeklyQuests"))
@@ -40,6 +43,7 @@ local WeeklyQuests = require(Interface:WaitForChild("WeeklyQuests"))
 local Dictionaries = ReplicatedStorage:WaitForChild("Dictionaries")
 local Champions = require(Dictionaries:WaitForChild("Champions"))
 local Classes = require(Dictionaries:WaitForChild("Classes"))
+local Fruit = require(Dictionaries:WaitForChild("Specials"):WaitForChild("Fruit"))
 local Quests = require(Dictionaries:WaitForChild("Quests"))
 local Stats = require(Dictionaries:WaitForChild("Stats"))
 local Marketplace = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Marketplace"))
@@ -64,7 +68,6 @@ local STAT_COOLDOWNS: { [string]: number } = {
 }
 
 local UPGRADE_STATS = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed", "Slayer" }
-local CLASS_STATS = { "Strength", "Sword", "Durability", "Chakra", "Agility", "Speed" }
 
 local QUEST_NPCS: { string } = {
 	"Boom",
@@ -91,7 +94,24 @@ local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
 	Doh = { key = "Stand", id = "5" }
 }
 
-local EXCLUSIVE_WORKERS = { "TrainStat", "AutoClass", "AutoQuest", "AutoDaily", "AutoWeekly" }
+local CLASS_STATS = { "Strength", "Sword", "Durability", "Chakra", "Agility", "Speed" }
+
+local CRATE_COOLDOWN = 3.75
+local CRATE_SETTLE = 4.1
+local FRUIT_REMOVE_COST = 50
+
+local FRUIT_NAMES: { [string]: string } = {
+	["1"] = "Bomu Bomu no Mi",
+	["2"] = "Gomu Gomu no Mi",
+	["3"] = "Goro Goro no Mi",
+	["4"] = "Gura Gura no Mi",
+	["5"] = "Yami Yami no Mi",
+	["6"] = "Uo Uo no Mi, Model: Seiryu",
+	["8"] = "Magu Magu no Mi",
+	["12"] = "Moku Moku no Mi"
+}
+
+local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly", "AutoClass" }
 
 local COLOR_LABEL = "#E2E8F0"
 local COLOR_VALUE = "#FFFFFF"
@@ -100,7 +120,8 @@ local COLOR_MUTED = "#6E7681"
 local COLOR_SUCCESS = "#4ADE80"
 local COLOR_ACTIVE = "#38BDF8"
 local COLOR_AVAILABLE = "#FACC15"
-local COLOR_YEN = "#FACC15"
+local COLOR_YEN = "#FFDF94"
+local COLOR_CHIKARA = "#FF90EB"
 
 local CHAMPION_NAMES: { [string]: string } = {
 	["1"] = "Levi",
@@ -202,13 +223,6 @@ type StatUpgradeInfo = {
 	canAfford: boolean
 }
 
-type ClassEntry = {
-	Name: string,
-	YenPerMin: number,
-	Price: number,
-	Requirements: { [string]: number }?
-}
-
 type QuestStage = {
 	Type: string,
 	Title: string?,
@@ -258,6 +272,35 @@ type NPCProgress = {
 	Finished: boolean
 }
 
+type ClassEntry = {
+	Name: string,
+	YenPerMin: number,
+	Price: number,
+	Requirements: { [string]: number }?
+}
+
+type FruitItem = {
+	Name: string,
+	Rarity: number?,
+	RarityColor: Color3?,
+	ShopOnly: boolean?
+}
+
+type CrateTarget = {
+	model: Instance,
+	clickBox: BasePart,
+	clickDetector: ClickDetector
+}
+
+type FruitTarget = {
+	id: string,
+	name: string,
+	animeName: string,
+	model: Model,
+	clickBox: BasePart,
+	clickDetector: ClickDetector
+}
+
 type InfoLabelSetter = (text: string) -> ()
 type ValueControl<T> = { Value: T }
 
@@ -269,8 +312,9 @@ type WatermarkSelection = {
 
 local SetTrainingInfo: InfoLabelSetter?
 local SetUpgradeInfo: InfoLabelSetter?
-local SetClassInfo: InfoLabelSetter?
 local SetQuestInfo: InfoLabelSetter?
+local SetClassInfo: InfoLabelSetter?
+local SetCollectibleInfo: InfoLabelSetter?
 
 local ShowWatermark: ValueControl<boolean>
 local WatermarkInfo: ValueControl<WatermarkSelection>
@@ -325,12 +369,18 @@ local function RequestStream(position: Vector3, force: boolean?): ()
 		or Library:Every("RequestStream", 1)
 	then
 		lastStreamPos = position
-		task.spawn(pcall, Players.LocalPlayer.RequestStreamAroundAsync, Players.LocalPlayer, position)
+		task.spawn(
+			pcall,
+			Players.LocalPlayer.RequestStreamAroundAsync,
+			Players.LocalPlayer,
+			position
+		)
 	end
 end
 
 local function AnchorAt(maid, root: BasePart, humanoid: Humanoid, position: Vector3): boolean
-	local attachment = root:FindFirstChild("RootAttachment") or root:FindFirstChild("RootRigAttachment")
+	local attachment = root:FindFirstChild("RootAttachment")
+		or root:FindFirstChild("RootRigAttachment")
 	if not attachment or not attachment:IsA("Attachment") then
 		maid.AnchorPos = nil
 		maid.AnchorOri = nil
@@ -752,137 +802,6 @@ local function UpgradeStat(stat: string): boolean
 	PlayerDataClient.Data.Stats[stat][2] = result[1]
 	PlayerDataClient.Data[info.currency] = result[2]
 	SyncUpgradeUI(stat, result[1], info.currency)
-	return true
-end
-
-local function GetClassState(): (ClassEntry?, ClassEntry?, string?)
-	local data = PlayerDataClient.Data
-	if type(data) ~= "table" then
-		return nil, nil, nil
-	end
-
-	local currentId = tonumber(data.Class) or 1
-	local currentClass = Classes.Classes[tostring(currentId)]
-	local nextId = tostring(currentId + 1)
-	local nextClass = Classes.Classes[nextId]
-	return currentClass, nextClass, if nextClass then nextId else nil
-end
-
-local function GetUnmetClassStats(classEntry: ClassEntry): ({ string }, boolean)
-	local unmet: { string } = {}
-	local blocked = false
-	local data = PlayerDataClient.Data
-	local stats = type(data) == "table" and data.Stats
-	local reqs = classEntry.Requirements
-	if type(reqs) ~= "table" then
-		return unmet, blocked
-	end
-
-	for statName, reqVal in reqs do
-		local entry = type(stats) == "table" and stats[statName]
-		local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
-		if curVal < (tonumber(reqVal) or 0) then
-			if STAT_COOLDOWNS[statName] ~= nil then
-				table.insert(unmet, statName)
-			else
-				blocked = true
-			end
-		end
-	end
-
-	if #unmet > 1 then
-		local hasDurZone = false
-		if table.find(unmet, "Durability") ~= nil then
-			local durZone = TrainingGuideController.BestZones().Durability
-			hasDurZone = durZone ~= nil and not durZone.locked
-		end
-
-		table.sort(unmet, function(a: string, b: string): boolean
-			local ia = if a == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[a] or 0.54
-			local ib = if b == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[b] or 0.54
-			if ia ~= ib then return ia > ib end
-			return a < b
-		end)
-	end
-
-	return unmet, blocked
-end
-
-local function SyncClassUI(classId: string): ()
-	local cells = ClassClient.ClassCells
-	local cell = cells and cells[classId]
-	local view = cell and cell:FindFirstChild("View")
-	if view and view:IsA("TextButton") then
-		view.Text = "Achieved"
-	end
-
-	local nextCell = cells and cells[tostring((tonumber(classId) or 0) + 1)]
-	if nextCell then
-		local lock = nextCell:FindFirstChild("Lock")
-		if lock and lock:IsA("GuiObject") then
-			lock.Visible = false
-		end
-
-		local nextView = nextCell:FindFirstChild("View")
-		if nextView and nextView:IsA("GuiObject") then
-			nextView.Visible = true
-		end
-	end
-
-	local achievedClass = Classes.Classes[classId]
-	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-	local main = playerGui and playerGui:FindFirstChild("Main")
-	local category = main and main:FindFirstChild("Category")
-	local frames = category and category:FindFirstChild("Frames")
-	local classesFrame = frames and frames:FindFirstChild("Classes")
-	local classesContainer = classesFrame and classesFrame:FindFirstChild("Container")
-	local details = classesContainer and classesContainer:FindFirstChild("Details")
-	local classText = details and details:FindFirstChild("ClassText")
-	if
-		achievedClass
-		and classText
-		and classText:IsA("TextLabel")
-		and classText.Text == achievedClass.Name
-	then
-		local buy = details:FindFirstChild("Buy")
-		local buyLabel = buy and buy:FindFirstChild("TextLabel")
-		if buyLabel and buyLabel:IsA("TextLabel") then
-			buyLabel.Text = "Achieved"
-		end
-	end
-
-	SyncCurrencyUI("Yen")
-
-	local data = PlayerDataClient.Data
-	local currentId = tostring(type(data) == "table" and data.Class or classId)
-	local currentClass = Classes.Classes[currentId]
-	local statsFrame = frames and frames:FindFirstChild("Stats")
-	local statsContainer = statsFrame and statsFrame:FindFirstChild("Container")
-	local playerDetails = statsContainer and statsContainer:FindFirstChild("PlayerDetails")
-	local perMin = playerDetails and playerDetails:FindFirstChild("PerMinute")
-	local perMinValue = perMin and perMin:FindFirstChild("Value")
-	if currentClass and perMinValue and perMinValue:IsA("TextLabel") then
-		perMinValue.Text = ShortNumber.abr(currentClass.YenPerMin)
-	end
-
-	pcall(StoreModule.ScaleYen, currentId)
-end
-
-local function UpgradeClass(nextId: string, nextClass: ClassEntry): boolean
-	local data = PlayerDataClient.Data
-	if type(data) ~= "table" then return false end
-	if (tonumber(data.Yen) or 0) < (tonumber(nextClass.Price) or 0) then
-		return false
-	end
-
-	local ok, result = pcall(GeneralFunction.InvokeServer, GeneralFunction, "Class", nextId)
-	if Library.Unloaded or not ok or type(result) ~= "table" or result[1] ~= "C" then
-		return false
-	end
-
-	PlayerDataClient.Data.Yen = result[2]
-	PlayerDataClient.Data.Class = nextId
-	SyncClassUI(nextId)
 	return true
 end
 
@@ -1429,6 +1348,344 @@ local function ClaimWeeklyQuests(): number
 	return claimed
 end
 
+local function GetClassState(): (ClassEntry?, ClassEntry?, string?)
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then
+		return nil, nil, nil
+	end
+
+	local currentId = tonumber(data.Class) or 1
+	local currentClass = Classes.Classes[tostring(currentId)]
+	local nextId = tostring(currentId + 1)
+	local nextClass = Classes.Classes[nextId]
+	return currentClass, nextClass, if nextClass then nextId else nil
+end
+
+local function GetUnmetClassStats(classEntry: ClassEntry): ({ string }, boolean)
+	local unmet: { string } = {}
+	local blocked = false
+	local data = PlayerDataClient.Data
+	local stats = type(data) == "table" and data.Stats
+	local reqs = classEntry.Requirements
+	if type(reqs) ~= "table" then
+		return unmet, blocked
+	end
+
+	for statName, reqVal in reqs do
+		local entry = type(stats) == "table" and stats[statName]
+		local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
+		if curVal < (tonumber(reqVal) or 0) then
+			if STAT_COOLDOWNS[statName] ~= nil then
+				table.insert(unmet, statName)
+			else
+				blocked = true
+			end
+		end
+	end
+
+	if #unmet > 1 then
+		local hasDurZone = false
+		if table.find(unmet, "Durability") ~= nil then
+			local durZone = TrainingGuideController.BestZones().Durability
+			hasDurZone = durZone ~= nil and not durZone.locked
+		end
+
+		table.sort(unmet, function(a: string, b: string): boolean
+			local ia = if a == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[a] or 0.54
+			local ib = if b == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[b] or 0.54
+			if ia ~= ib then return ia > ib end
+			return a < b
+		end)
+	end
+
+	return unmet, blocked
+end
+
+local function SyncClassUI(classId: string): ()
+	local cells = ClassClient.ClassCells
+	local cell = cells and cells[classId]
+	local view = cell and cell:FindFirstChild("View")
+	if view and view:IsA("TextButton") then
+		view.Text = "Achieved"
+	end
+
+	local nextCell = cells and cells[tostring((tonumber(classId) or 0) + 1)]
+	if nextCell then
+		local lock = nextCell:FindFirstChild("Lock")
+		if lock and lock:IsA("GuiObject") then
+			lock.Visible = false
+		end
+
+		local nextView = nextCell:FindFirstChild("View")
+		if nextView and nextView:IsA("GuiObject") then
+			nextView.Visible = true
+		end
+	end
+
+	local achievedClass = Classes.Classes[classId]
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = playerGui and playerGui:FindFirstChild("Main")
+	local category = main and main:FindFirstChild("Category")
+	local frames = category and category:FindFirstChild("Frames")
+	local classesFrame = frames and frames:FindFirstChild("Classes")
+	local classesContainer = classesFrame and classesFrame:FindFirstChild("Container")
+	local details = classesContainer and classesContainer:FindFirstChild("Details")
+	local classText = details and details:FindFirstChild("ClassText")
+	if
+		achievedClass
+		and classText
+		and classText:IsA("TextLabel")
+		and classText.Text == achievedClass.Name
+	then
+		local buy = details:FindFirstChild("Buy")
+		local buyLabel = buy and buy:FindFirstChild("TextLabel")
+		if buyLabel and buyLabel:IsA("TextLabel") then
+			buyLabel.Text = "Achieved"
+		end
+	end
+
+	SyncCurrencyUI("Yen")
+
+	local data = PlayerDataClient.Data
+	local currentId = tostring(type(data) == "table" and data.Class or classId)
+	local currentClass = Classes.Classes[currentId]
+	local statsFrame = frames and frames:FindFirstChild("Stats")
+	local statsContainer = statsFrame and statsFrame:FindFirstChild("Container")
+	local playerDetails = statsContainer and statsContainer:FindFirstChild("PlayerDetails")
+	local perMin = playerDetails and playerDetails:FindFirstChild("PerMinute")
+	local perMinValue = perMin and perMin:FindFirstChild("Value")
+	if currentClass and perMinValue and perMinValue:IsA("TextLabel") then
+		perMinValue.Text = ShortNumber.abr(currentClass.YenPerMin)
+	end
+
+	pcall(StoreModule.ScaleYen, currentId)
+end
+
+local function UpgradeClass(nextId: string, nextClass: ClassEntry): boolean
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then return false end
+	if (tonumber(data.Yen) or 0) < (tonumber(nextClass.Price) or 0) then
+		return false
+	end
+
+	local ok, result = pcall(GeneralFunction.InvokeServer, GeneralFunction, "Class", nextId)
+	if Library.Unloaded or not ok or type(result) ~= "table" or result[1] ~= "C" then
+		return false
+	end
+
+	PlayerDataClient.Data.Yen = result[2]
+	PlayerDataClient.Data.Class = nextId
+	SyncClassUI(nextId)
+	return true
+end
+
+local fruitSignaturesBuilt = false
+local fruitExactLookup: { [string]: string } = {}
+local fruitMeshLookup: { [string]: string } = {}
+local lastCrateClaim = 0
+
+local function GetFruitName(id: string?, item: FruitItem?): string?
+	if id and FRUIT_NAMES[id] then
+		return FRUIT_NAMES[id]
+	end
+	return item and item.Name
+end
+
+local function GetFruitNames(): { string }
+	local ids: { string } = {}
+	for id, item in Fruit.Items do
+		if type(item) == "table" and type(item.Name) == "string" and not item.ShopOnly then
+			table.insert(ids, tostring(id))
+		end
+	end
+	table.sort(ids, function(a: string, b: string): boolean
+		return (tonumber(a) or math.huge) < (tonumber(b) or math.huge)
+	end)
+
+	local names: { string } = {}
+	for _, id in ids do
+		local name = GetFruitName(id, Fruit.Items[id] :: FruitItem?)
+		if name then
+			table.insert(names, name)
+		end
+	end
+	return names
+end
+
+local function GetChikaraCrates(): { CrateTarget }
+	local crates: { CrateTarget } = {}
+	local mouseIgnore = Workspace:FindFirstChild("MouseIgnore")
+	if not mouseIgnore then return crates end
+
+	for _, child in mouseIgnore:GetChildren() do
+		if child.Name ~= "ChikaraCrate" then continue end
+		local clickBox = child:FindFirstChild("ClickBox")
+			or (if child:IsA("Model") then child.PrimaryPart else nil)
+		if not clickBox or not clickBox:IsA("BasePart") then continue end
+		local clickDetector = clickBox:FindFirstChildOfClass("ClickDetector")
+		if not clickDetector then continue end
+
+		table.insert(crates, {
+			model = child,
+			clickBox = clickBox,
+			clickDetector = clickDetector
+		})
+	end
+
+	return crates
+end
+
+local function GetModelMeshKeys(model: Model): (string?, string?)
+	local exactEntries: { string } = {}
+	local meshEntries: { string } = {}
+
+	for _, descendant in model:GetDescendants() do
+		if not descendant:IsA("MeshPart") then continue end
+		local color = descendant.Color
+		local exactKey = string.format(
+			"%s@%d,%d,%d",
+			descendant.MeshId,
+			math.round(color.R * 255),
+			math.round(color.G * 255),
+			math.round(color.B * 255)
+		)
+		table.insert(exactEntries, exactKey)
+		table.insert(meshEntries, descendant.MeshId)
+	end
+
+	if #meshEntries == 0 then
+		return nil, nil
+	end
+
+	table.sort(exactEntries)
+	table.sort(meshEntries)
+	return table.concat(exactEntries, "|"), table.concat(meshEntries, "|")
+end
+
+local function BuildFruitSignatures(): ()
+	if fruitSignaturesBuilt then return end
+	fruitSignaturesBuilt = true
+
+	local fruitsFolder = RSPackage:FindFirstChild("Fruits")
+	if not fruitsFolder then return end
+
+	for id, item in Fruit.Items do
+		if type(item) ~= "table" or type(item.Name) ~= "string" or item.ShopOnly then
+			continue
+		end
+
+		local model = fruitsFolder:FindFirstChild(item.Name)
+		if not model or not model:IsA("Model") then continue end
+
+		local exactKey, meshKey = GetModelMeshKeys(model)
+		local idStr = tostring(id)
+		if exactKey then
+			fruitExactLookup[exactKey] = idStr
+		end
+		if meshKey and not fruitMeshLookup[meshKey] then
+			fruitMeshLookup[meshKey] = idStr
+		end
+	end
+end
+
+local function FindModelClickTarget(model: Model): (BasePart?, ClickDetector?)
+	local preferred = model:FindFirstChild("ClickBox") or model.PrimaryPart
+	if preferred and preferred:IsA("BasePart") then
+		local detector = preferred:FindFirstChildOfClass("ClickDetector")
+		if detector then
+			return preferred, detector
+		end
+	end
+
+	for _, child in model:GetChildren() do
+		if child:IsA("BasePart") then
+			local detector = child:FindFirstChildOfClass("ClickDetector")
+			if detector then
+				return child, detector
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+local function ScanContainerForFruit(container: Instance?): FruitTarget?
+	if not container then return nil end
+
+	for _, child in container:GetChildren() do
+		if not child:IsA("Model") then continue end
+		if child.Name == "ChikaraCrate" or child:FindFirstChild("ClickPart") then
+			continue
+		end
+
+		local clickBox, detector = FindModelClickTarget(child)
+		if not clickBox or not detector then continue end
+
+		local lookup = Fruit.IDLookUp and Fruit.IDLookUp[child.Name]
+		local fruitId: string? = if lookup and not lookup.ShopOnly
+			then tostring(lookup.ID)
+			else nil
+		if not fruitId then
+			local exactKey, meshKey = GetModelMeshKeys(child)
+			fruitId = (exactKey and fruitExactLookup[exactKey])
+				or (meshKey and fruitMeshLookup[meshKey])
+		end
+
+		local item = fruitId and Fruit.Items[fruitId] :: FruitItem?
+		if fruitId and item and not item.ShopOnly then
+			return {
+				id = fruitId,
+				name = item.Name,
+				animeName = GetFruitName(fruitId, item) or item.Name,
+				model = child,
+				clickBox = clickBox,
+				clickDetector = detector
+			}
+		end
+	end
+
+	return nil
+end
+
+local function GetWorldDevilFruit(): FruitTarget?
+	BuildFruitSignatures()
+
+	local target = ScanContainerForFruit(Workspace:FindFirstChild("MiscModels"))
+	if target then return target end
+
+	target = ScanContainerForFruit(Workspace:FindFirstChild("MouseIgnore"))
+	if target then return target end
+
+	return ScanContainerForFruit(Workspace)
+end
+
+local function CanClaimDevilFruit(fruitId: string, animeName: string): boolean
+	local selectedOption = Options.SelectedFruits
+	local selected = selectedOption and selectedOption.Value
+	if type(selected) ~= "table" or not selected[animeName] then
+		return false
+	end
+
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then return false end
+
+	local equippedId = tostring(data.Fruit or "0")
+	if equippedId == fruitId then
+		return false
+	end
+
+	if equippedId ~= "0" and Fruit.Items[equippedId] then
+		return (tonumber(data.Chikara) or 0) >= FRUIT_REMOVE_COST
+	end
+
+	return true
+end
+
+local function SyncFruitUI(): ()
+	pcall(SpecialsClient.UpdateFruits)
+	SyncCurrencyUI("Chikara")
+end
+
 
 local function UpdateTrainingInfo(): ()
 	if not SetTrainingInfo then return end
@@ -1487,93 +1744,6 @@ local function UpdateUpgradeInfo(): ()
 	SetUpgradeInfo(
 		if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil)
 	)
-end
-
-local function FormatPercent(current: number, target: number): string
-	if target <= 0 then return "100.0%" end
-	return string.format("%.1f%%", math.clamp((current / target) * 100, 0, 100))
-end
-
-local function UpdateClassInfo(): ()
-	if not SetClassInfo then return end
-
-	local data = PlayerDataClient.Data
-	if type(data) ~= "table" then
-		SetClassInfo(FormatInfoLine("Current", nil))
-		return
-	end
-
-	local currentClass, nextClass = GetClassState()
-	local lines = { FormatInfoLine("Current", currentClass and currentClass.Name) }
-	if not nextClass then
-		table.insert(
-			lines,
-			FormatRichLine(
-				"Next",
-				string.format('<font color="%s">Max Class Reached</font>', COLOR_SUCCESS)
-			)
-		)
-		SetClassInfo(table.concat(lines, "\n"))
-		return
-	end
-
-	table.insert(lines, FormatInfoLine("Next", nextClass.Name))
-
-	local curIncome = EscapeRichText(ShortNumber.abr(currentClass and currentClass.YenPerMin or 0))
-	local nextIncome = EscapeRichText(ShortNumber.abr(nextClass.YenPerMin or 0))
-	local incomeHtml = string.format(
-		'<font color="%s">%s -&gt; %s</font> <font color="%s">Yen/Min</font>',
-		COLOR_VALUE,
-		curIncome,
-		nextIncome,
-		COLOR_YEN
-	)
-	table.insert(lines, FormatRichLine("Income", incomeHtml))
-
-	local stats = data.Stats
-	local reqs = nextClass.Requirements
-	if type(reqs) == "table" then
-		for _, statName in CLASS_STATS do
-			local reqVal = reqs[statName]
-			if not reqVal then continue end
-
-			local entry = type(stats) == "table" and stats[statName]
-			local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
-			local met = curVal >= reqVal
-			local statHex = FormatColor(TrainingGuideController.ColourOf(statName))
-			local curText = EscapeRichText(ShortNumber.abr(curVal))
-			local reqText = EscapeRichText(ShortNumber.abr(reqVal))
-			local line = string.format(
-				'<font color="%s">%s:</font> <font color="%s">%s/%s</font> '
-					.. '<font color="%s">(%s)</font>',
-				statHex,
-				EscapeRichText(statName),
-				if met then COLOR_SUCCESS else COLOR_VALUE,
-				curText,
-				reqText,
-				if met then COLOR_SECONDARY else COLOR_MUTED,
-				FormatPercent(curVal, reqVal)
-			)
-			table.insert(lines, line)
-		end
-	end
-
-	local price = tonumber(nextClass.Price) or 0
-	local yen = tonumber(data.Yen) or 0
-	local affordable = yen >= price
-	local yenLine = string.format(
-		'<font color="%s">Yen:</font> <font color="%s">%s/%s</font> '
-			.. '<font color="%s">(%s)</font>',
-		COLOR_YEN,
-		if affordable then COLOR_SUCCESS else COLOR_VALUE,
-		EscapeRichText(ShortNumber.abr(yen)),
-		EscapeRichText(ShortNumber.abr(price)),
-		if affordable then COLOR_SECONDARY else COLOR_MUTED,
-		FormatPercent(yen, price)
-	)
-	table.insert(lines, yenLine)
-
-	SetClassInfo(table.concat(lines, "\n"))
 end
 
 local function FormatStageProgress(
@@ -1842,10 +2012,131 @@ local function UpdateQuestInfo(): ()
 	SetQuestInfo(table.concat(lines, "\n"))
 end
 
+local function FormatPercent(current: number, target: number): string
+	if target <= 0 then return "100.0%" end
+	return string.format("%.1f%%", math.clamp((current / target) * 100, 0, 100))
+end
+
+local function UpdateClassInfo(): ()
+	if not SetClassInfo then return end
+
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then
+		SetClassInfo(FormatInfoLine("Current", nil))
+		return
+	end
+
+	local currentClass, nextClass = GetClassState()
+	local lines = { FormatInfoLine("Current", currentClass and currentClass.Name) }
+	if not nextClass then
+		table.insert(
+			lines,
+			FormatRichLine(
+				"Next",
+				string.format('<font color="%s">Max Class Reached</font>', COLOR_SUCCESS)
+			)
+		)
+		SetClassInfo(table.concat(lines, "\n"))
+		return
+	end
+
+	table.insert(lines, FormatInfoLine("Next", nextClass.Name))
+
+	local curIncome = EscapeRichText(ShortNumber.abr(currentClass and currentClass.YenPerMin or 0))
+	local nextIncome = EscapeRichText(ShortNumber.abr(nextClass.YenPerMin or 0))
+	local incomeHtml = string.format(
+		'<font color="%s">%s -&gt; %s</font> <font color="%s">Yen/Min</font>',
+		COLOR_VALUE,
+		curIncome,
+		nextIncome,
+		COLOR_YEN
+	)
+	table.insert(lines, FormatRichLine("Income", incomeHtml))
+
+	local stats = data.Stats
+	local reqs = nextClass.Requirements
+	if type(reqs) == "table" then
+		for _, statName in CLASS_STATS do
+			local reqVal = reqs[statName]
+			if not reqVal then continue end
+
+			local entry = type(stats) == "table" and stats[statName]
+			local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
+			local met = curVal >= reqVal
+			local statHex = FormatColor(TrainingGuideController.ColourOf(statName))
+			local curText = EscapeRichText(ShortNumber.abr(curVal))
+			local reqText = EscapeRichText(ShortNumber.abr(reqVal))
+			local line = string.format(
+				'<font color="%s">%s:</font> <font color="%s">%s/%s</font> '
+					.. '<font color="%s">(%s)</font>',
+				statHex,
+				EscapeRichText(statName),
+				if met then COLOR_SUCCESS else COLOR_VALUE,
+				curText,
+				reqText,
+				if met then COLOR_SECONDARY else COLOR_MUTED,
+				FormatPercent(curVal, reqVal)
+			)
+			table.insert(lines, line)
+		end
+	end
+
+	local price = tonumber(nextClass.Price) or 0
+	local yen = tonumber(data.Yen) or 0
+	local affordable = yen >= price
+	local yenLine = string.format(
+		'<font color="%s">Yen:</font> <font color="%s">%s/%s</font> '
+			.. '<font color="%s">(%s)</font>',
+		COLOR_YEN,
+		if affordable then COLOR_SUCCESS else COLOR_VALUE,
+		EscapeRichText(ShortNumber.abr(yen)),
+		EscapeRichText(ShortNumber.abr(price)),
+		if affordable then COLOR_SECONDARY else COLOR_MUTED,
+		FormatPercent(yen, price)
+	)
+	table.insert(lines, yenLine)
+
+	SetClassInfo(table.concat(lines, "\n"))
+end
+
+local function UpdateCollectibleInfo(): ()
+	if not SetCollectibleInfo then return end
+
+	local crateCount = #GetChikaraCrates()
+	local worldFruit = GetWorldDevilFruit()
+	local worldItem = (worldFruit and Fruit.Items[worldFruit.id]) :: FruitItem?
+	local data = PlayerDataClient.Data
+	local equippedId = if type(data) == "table" then tostring(data.Fruit or "0") else "0"
+	local equippedItem = Fruit.Items[equippedId] :: FruitItem?
+
+	local cratesLine = FormatRichLine(
+		"Crates",
+		string.format(
+			'<font color="%s">%d</font>',
+			if crateCount > 0 then COLOR_CHIKARA else COLOR_SECONDARY,
+			crateCount
+		)
+	)
+	local worldLine = FormatInfoLine(
+		"Devil Fruit",
+		worldFruit and worldFruit.animeName,
+		worldItem and worldItem.RarityColor
+	)
+	local equippedLine = FormatInfoLine(
+		"Equipped Fruit",
+		if equippedItem then GetFruitName(equippedId, equippedItem) else nil,
+		equippedItem and equippedItem.RarityColor
+	)
+
+	SetCollectibleInfo(cratesLine .. "\n" .. worldLine .. "\n" .. equippedLine)
+end
+
 
 local origin: CFrame? = nil
+local activeCharacterMaid: any = nil
+local claimingCollectible = false
 
-local function CaptureOrigin(maid, root: BasePart): ()
+local function CaptureOrigin(maid, root: BasePart, isCollectible: boolean?): ()
 	if origin then return end
 	origin = root.CFrame
 
@@ -1853,6 +2144,10 @@ local function CaptureOrigin(maid, root: BasePart): ()
 		-- Clear constraints before restoring CFrame (Maid cleanup order is arbitrary).
 		maid.AnchorPos = nil
 		maid.AnchorOri = nil
+
+		if claimingCollectible and not isCollectible then
+			return
+		end
 
 		local target = origin
 		origin = nil
@@ -1871,6 +2166,36 @@ end
 local function RestoreOrigin(maid): ()
 	maid.Sword = nil
 	maid.Origin = nil
+end
+
+local function ReleaseActiveWorkerMovement(): ()
+	local worker = activeCharacterMaid
+	if not worker then return end
+	worker.AnchorPos = nil
+	worker.AnchorOri = nil
+	worker.Sword = nil
+end
+
+local function FinishCollectibleClaim(maid): ()
+	if not claimingCollectible then return end
+	claimingCollectible = false
+
+	if maid.Origin ~= nil then
+		maid.Origin = nil
+		return
+	end
+
+	if activeCharacterMaid == nil and origin ~= nil then
+		local target = origin
+		origin = nil
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
+			RequestStream(target.Position, true)
+			MoveRoot(root, humanoid, target)
+		end
+	end
 end
 
 local function LeaveZone(maid, root: BasePart, humanoid: Humanoid): ()
@@ -2057,7 +2382,16 @@ local function StopOtherWorkers(active: string): ()
 	end
 end
 
-local function WatchCharacter(maid): ()
+local function WatchCharacter(maid, isExclusive: boolean?): ()
+	if isExclusive ~= false then
+		activeCharacterMaid = maid
+		maid.ActiveSlot = function()
+			if activeCharacterMaid == maid then
+				activeCharacterMaid = nil
+			end
+		end
+	end
+
 	local lastCharacter = Players.LocalPlayer.Character
 	maid.Character = Library:OnCharacter(function(character, CharacterMaid, humanoid)
 		local function OnReset(): ()
@@ -2084,13 +2418,17 @@ local Trainer = Library.Maid.new()
 
 local function AutoTrain(isEnabled: boolean): ()
 	Trainer:DoCleaning()
-	origin = nil
+	if not claimingCollectible then
+		origin = nil
+	end
 	if not isEnabled then return end
 
 	StopOtherWorkers("TrainStat")
 	WatchCharacter(Trainer)
 
 	Trainer.Loop = Library:Loop(nil, function()
+		if claimingCollectible then return end
+
 		local character = Players.LocalPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -2135,72 +2473,15 @@ local function AutoUpgrade(isEnabled: boolean): ()
 end
 
 
-local ClassRunner = Library.Maid.new()
-local classSession = 0
-
-local function AutoClass(isEnabled: boolean): ()
-	ClassRunner:DoCleaning()
-	classSession += 1
-	origin = nil
-	if not isEnabled then return end
-
-	local mySession = classSession
-	local function IsActive(): boolean
-		return not Library.Unloaded and classSession == mySession
-	end
-
-	StopOtherWorkers("AutoClass")
-	WatchCharacter(ClassRunner)
-
-	ClassRunner.Loop = Library:Loop(0.05, function()
-		if not IsActive() then return end
-
-		local _, nextClass, nextId = GetClassState()
-		if not nextClass or not nextId then
-			RestoreOrigin(ClassRunner)
-			task.wait(0.45)
-			return
-		end
-
-		local unmet, blocked = GetUnmetClassStats(nextClass)
-		if #unmet == 0 then
-			RestoreOrigin(ClassRunner)
-			if blocked then
-				task.wait(0.45)
-				return
-			end
-
-			if UpgradeClass(nextId, nextClass) then
-				if IsActive() then
-					UpdateClassInfo()
-				end
-			elseif IsActive() then
-				task.wait(0.35)
-			end
-			return
-		end
-
-		local character = Players.LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
-			return
-		end
-
-		local targetStat = unmet[1]
-		local dualSword = targetStat == "Durability" and table.find(unmet, "Sword") ~= nil
-		StepTraining(ClassRunner, root, humanoid, targetStat, true, dualSword)
-	end)
-end
-
-
 local QuestRunner = Library.Maid.new()
 local questSession = 0
 
 local function AutoQuest(isEnabled: boolean): ()
 	QuestRunner:DoCleaning()
 	questSession += 1
-	origin = nil
+	if not claimingCollectible then
+		origin = nil
+	end
 	if not isEnabled then return end
 
 	local mySession = questSession
@@ -2212,7 +2493,7 @@ local function AutoQuest(isEnabled: boolean): ()
 	WatchCharacter(QuestRunner)
 
 	QuestRunner.Loop = Library:Loop(0.05, function()
-		if not IsActive() then return end
+		if not IsActive() or claimingCollectible then return end
 
 		local character = Players.LocalPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -2287,7 +2568,9 @@ local dailySession = 0
 local function AutoDaily(isEnabled: boolean): ()
 	DailyRunner:DoCleaning()
 	dailySession += 1
-	origin = nil
+	if not claimingCollectible then
+		origin = nil
+	end
 	if not isEnabled then return end
 
 	local mySession = dailySession
@@ -2299,7 +2582,7 @@ local function AutoDaily(isEnabled: boolean): ()
 	WatchCharacter(DailyRunner)
 
 	DailyRunner.Loop = Library:Loop(0.05, function()
-		if not IsActive() then return end
+		if not IsActive() or claimingCollectible then return end
 
 		ClaimDailyQuests()
 		SyncDailyQuests()
@@ -2378,7 +2661,9 @@ local weeklySession = 0
 local function AutoWeekly(isEnabled: boolean): ()
 	WeeklyRunner:DoCleaning()
 	weeklySession += 1
-	origin = nil
+	if not claimingCollectible then
+		origin = nil
+	end
 	if not isEnabled then return end
 
 	local mySession = weeklySession
@@ -2390,7 +2675,7 @@ local function AutoWeekly(isEnabled: boolean): ()
 	WatchCharacter(WeeklyRunner)
 
 	WeeklyRunner.Loop = Library:Loop(0.05, function()
-		if not IsActive() then return end
+		if not IsActive() or claimingCollectible then return end
 
 		ClaimWeeklyQuests()
 		if not IsActive() then return end
@@ -2439,6 +2724,242 @@ local function AutoWeekly(isEnabled: boolean): ()
 end
 
 
+local ClassRunner = Library.Maid.new()
+local classSession = 0
+
+local function AutoClass(isEnabled: boolean): ()
+	ClassRunner:DoCleaning()
+	classSession += 1
+	if not claimingCollectible then
+		origin = nil
+	end
+	if not isEnabled then return end
+
+	local mySession = classSession
+	local function IsActive(): boolean
+		return not Library.Unloaded and classSession == mySession
+	end
+
+	StopOtherWorkers("AutoClass")
+	WatchCharacter(ClassRunner)
+
+	ClassRunner.Loop = Library:Loop(0.05, function()
+		if not IsActive() or claimingCollectible then return end
+
+		local _, nextClass, nextId = GetClassState()
+		if not nextClass or not nextId then
+			RestoreOrigin(ClassRunner)
+			task.wait(0.45)
+			return
+		end
+
+		local unmet, blocked = GetUnmetClassStats(nextClass)
+		if #unmet == 0 then
+			RestoreOrigin(ClassRunner)
+			if blocked then
+				task.wait(0.45)
+				return
+			end
+
+			if UpgradeClass(nextId, nextClass) then
+				if IsActive() then
+					UpdateClassInfo()
+				end
+			elseif IsActive() then
+				task.wait(0.35)
+			end
+			return
+		end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			return
+		end
+
+		local targetStat = unmet[1]
+		local dualSword = targetStat == "Durability" and table.find(unmet, "Sword") ~= nil
+		StepTraining(ClassRunner, root, humanoid, targetStat, true, dualSword)
+	end)
+end
+
+
+local CollectibleRunner = Library.Maid.new()
+local collectibleSession = 0
+
+local function ClaimWorldTarget(
+	target: CrateTarget | FruitTarget,
+	isFruit: boolean,
+	isActive: () -> boolean
+): boolean
+	if type(fireclickdetector) ~= "function" then return false end
+	if not target.model.Parent or not target.clickBox.Parent or not target.clickDetector.Parent then
+		return false
+	end
+
+	local character = Players.LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+		return false
+	end
+
+	local toggle = if isFruit then Toggles.AutoClaimFruits else Toggles.AutoClaimCrates
+	ReleaseActiveWorkerMovement()
+	RequestStream(target.clickBox.Position, true)
+
+	local now = os.clock()
+	local settleDeadline = if isFruit
+		then now + 0.35
+		else math.max(now + 0.35, lastCrateClaim + CRATE_SETTLE)
+
+	while os.clock() < settleDeadline do
+		if not isActive() or not toggle or not toggle.Value then return false end
+		if
+			not target.model.Parent
+			or not target.clickBox.Parent
+			or not target.clickDetector.Parent
+		then
+			return false
+		end
+
+		character = Players.LocalPlayer.Character
+		humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		root = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			return false
+		end
+
+		MoveRoot(root, humanoid, CFrame.new(target.clickBox.Position + Vector3.new(0, 3, 0)))
+		task.wait(0.05)
+	end
+
+	if not isActive() or not toggle or not toggle.Value then return false end
+	if not target.model.Parent or not target.clickDetector.Parent then
+		return false
+	end
+
+	if isFruit then
+		local fruit = target :: FruitTarget
+		if not CanClaimDevilFruit(fruit.id, fruit.animeName) then
+			return false
+		end
+
+		local data = PlayerDataClient.Data
+		local equippedId = if type(data) == "table" then tostring(data.Fruit or "0") else "0"
+		if equippedId ~= "0" and Fruit.Items[equippedId] then
+			local ok, removed = pcall(GeneralFunction.InvokeServer, GeneralFunction, "RDF")
+			if not isActive() or not ok or not removed then
+				return false
+			end
+			SyncFruitUI()
+			if tostring(PlayerDataClient.Data.Fruit or "0") ~= "0" then
+				return false
+			end
+			if not target.model.Parent or not target.clickDetector.Parent then
+				return false
+			end
+		end
+	else
+		lastCrateClaim = os.clock()
+	end
+
+	fireclickdetector(target.clickDetector, 0)
+	local deadline = os.clock() + 0.65
+	while target.model.Parent and os.clock() < deadline and isActive() do
+		task.wait(0.05)
+	end
+
+	if isFruit then
+		SyncFruitUI()
+	end
+
+	return target.model.Parent == nil
+end
+
+local function SyncCollectibleWorker(): ()
+	local cratesOn = Toggles.AutoClaimCrates ~= nil and Toggles.AutoClaimCrates.Value
+	local fruitsOn = Toggles.AutoClaimFruits ~= nil and Toggles.AutoClaimFruits.Value
+	if not cratesOn and not fruitsOn then
+		collectibleSession += 1
+		FinishCollectibleClaim(CollectibleRunner)
+		CollectibleRunner:DoCleaning()
+		return
+	end
+
+	if CollectibleRunner.Loop ~= nil then return end
+
+	collectibleSession += 1
+	local mySession = collectibleSession
+	local function IsActive(): boolean
+		return not Library.Unloaded and collectibleSession == mySession
+	end
+
+	WatchCharacter(CollectibleRunner, false)
+	CollectibleRunner.ClaimCleanup = function()
+		FinishCollectibleClaim(CollectibleRunner)
+	end
+
+	CollectibleRunner.Loop = Library:Loop(0.1, function()
+		if not IsActive() then return end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			FinishCollectibleClaim(CollectibleRunner)
+			return
+		end
+
+		local target: (CrateTarget | FruitTarget)? = nil
+		local isFruit = false
+
+		if Toggles.AutoClaimFruits and Toggles.AutoClaimFruits.Value then
+			local worldFruit = GetWorldDevilFruit()
+			if worldFruit and CanClaimDevilFruit(worldFruit.id, worldFruit.animeName) then
+				target = worldFruit
+				isFruit = true
+			end
+		end
+
+		if
+			not target
+			and Toggles.AutoClaimCrates
+			and Toggles.AutoClaimCrates.Value
+			and os.clock() - lastCrateClaim >= CRATE_COOLDOWN
+		then
+			local crates = GetChikaraCrates()
+			if #crates > 1 then
+				table.sort(crates, function(a: CrateTarget, b: CrateTarget): boolean
+					local distA = (a.clickBox.Position - root.Position).Magnitude
+					local distB = (b.clickBox.Position - root.Position).Magnitude
+					return distA < distB
+				end)
+			end
+			target = crates[1]
+		end
+
+		if target then
+			if not claimingCollectible then
+				claimingCollectible = true
+				if not origin then
+					CaptureOrigin(CollectibleRunner, root, true)
+				end
+			end
+			ClaimWorldTarget(target, isFruit, IsActive)
+			if IsActive() then
+				UpdateCollectibleInfo()
+			end
+			return
+		end
+
+		FinishCollectibleClaim(CollectibleRunner)
+		task.wait(0.1)
+	end)
+end
+
+
 local function UpdateWatermark(): ()
 	if not ShowWatermark.Value then
 		Library:SetWatermarkVisibility(false)
@@ -2477,132 +2998,167 @@ local Tabs = {
 }
 
 
-local Training = Tabs.Main:AddLeftGroupbox("TRAIN STATS")
+do
+	local Training = Tabs.Main:AddLeftGroupbox("TRAIN STATS")
 
-Training:AddDropdown("Stat", {
-	Values = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed" },
-	Text = "Select a Stat",
-	Callback = UpdateTrainingInfo,
-	Default = "Strength"
-})
+	Training:AddDropdown("Stat", {
+		Values = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed" },
+		Text = "Select a Stat",
+		Callback = UpdateTrainingInfo,
+		Default = "Strength"
+	})
 
-Training:AddToggle("TrainStat", {
-	Text = "Auto Train",
-	Callback = AutoTrain
-})
+	Training:AddToggle("TrainStat", {
+		Text = "Auto Train",
+		Callback = AutoTrain
+	})
 
-Training:AddBlank(3)
-SetTrainingInfo = CreateInfoLabel(Training)
+	Training:AddBlank(3)
+	SetTrainingInfo = CreateInfoLabel(Training)
 
-Training:AddDivider()
-AddSubheader(Training, "MULTIPLIER UPGRADES")
+	Training:AddDivider()
+	AddSubheader(Training, "MULTIPLIER UPGRADES")
 
-Training:AddDropdown("UpgradeStats", {
-	Values = UPGRADE_STATS,
-	AllowNull = true,
-	Text = "Upgrade Stats",
-	Multi = true,
-	Callback = UpdateUpgradeInfo,
-	Default = { "Strength" }
-})
+	Training:AddDropdown("UpgradeStats", {
+		Values = UPGRADE_STATS,
+		AllowNull = true,
+		Text = "Upgrade Stats",
+		Multi = true,
+		Callback = UpdateUpgradeInfo,
+		Default = { "Strength" }
+	})
 
-Training:AddToggle("UpgradeStat", {
-	Text = "Auto Upgrade",
-	Callback = AutoUpgrade
-})
+	Training:AddToggle("UpgradeStat", {
+		Text = "Auto Upgrade",
+		Callback = AutoUpgrade
+	})
 
-Training:AddBlank(3)
-SetUpgradeInfo = CreateInfoLabel(Training)
-
-
-local QuestsBox = Tabs.Main:AddRightGroupbox("QUESTS")
-
-QuestsBox:AddDropdown("QuestTarget", {
-	Values = GetQuestTargets(),
-	Text = "Target",
-	Callback = UpdateQuestInfo,
-	Default = "Auto"
-})
-
-QuestsBox:AddToggle("AutoQuest", {
-	Text = "Auto Quests",
-	Callback = AutoQuest
-})
-
-QuestsBox:AddBlank(3)
-SetQuestInfo = CreateInfoLabel(QuestsBox)
-
-QuestsBox:AddDivider()
-AddSubheader(QuestsBox, "DAILY / WEEKLY QUESTS")
-
-QuestsBox:AddToggle("AutoDaily", {
-	Text = "Daily Quests",
-	Callback = AutoDaily
-})
-
-QuestsBox:AddToggle("AutoWeekly", {
-	Text = "Weekly Quests",
-	Callback = AutoWeekly
-})
+	Training:AddBlank(3)
+	SetUpgradeInfo = CreateInfoLabel(Training)
+end
 
 
-local Classes = Tabs.Main:AddLeftGroupbox("CLASS PROGRESSION")
+do
+	local Quests = Tabs.Main:AddRightGroupbox("QUESTS")
 
-Classes:AddToggle("AutoClass", {
-	Text = "Auto Next Class",
-	Callback = AutoClass
-})
+	Quests:AddDropdown("QuestTarget", {
+		Values = GetQuestTargets(),
+		Text = "Target",
+		Callback = UpdateQuestInfo,
+		Default = "Auto"
+	})
 
-Classes:AddBlank(3)
-SetClassInfo = CreateInfoLabel(Classes)
+	Quests:AddToggle("AutoQuest", {
+		Text = "Auto Quests",
+		Callback = AutoQuest
+	})
+
+	Quests:AddBlank(3)
+	SetQuestInfo = CreateInfoLabel(Quests)
+
+	Quests:AddDivider()
+	AddSubheader(Quests, "DAILY / WEEKLY QUESTS")
+
+	Quests:AddToggle("AutoDaily", {
+		Text = "Daily Quests",
+		Callback = AutoDaily
+	})
+
+	Quests:AddToggle("AutoWeekly", {
+		Text = "Weekly Quests",
+		Callback = AutoWeekly
+	})
+end
+
+
+do
+	local Classes = Tabs.Main:AddLeftGroupbox("CLASS PROGRESSION")
+
+	Classes:AddToggle("AutoClass", {
+		Text = "Auto Next Class",
+		Callback = AutoClass
+	})
+
+	Classes:AddBlank(3)
+	SetClassInfo = CreateInfoLabel(Classes)
+end
+
+
+do
+	local Collectibles = Tabs.Main:AddRightGroupbox("WORLD COLLECTIBLES")
+
+	Collectibles:AddToggle("AutoClaimCrates", {
+		Text = "Auto Claim Crates",
+		Callback = SyncCollectibleWorker
+	})
+
+	Collectibles:AddDropdown("SelectedFruits", {
+		Values = GetFruitNames(),
+		AllowNull = true,
+		Text = "Target Fruits",
+		Multi = true,
+		Searchable = true,
+		Callback = UpdateCollectibleInfo
+	})
+
+	Collectibles:AddToggle("AutoClaimFruits", {
+		Text = "Auto Claim Fruits",
+		Callback = SyncCollectibleWorker
+	})
+
+	Collectibles:AddBlank(3)
+	SetCollectibleInfo = CreateInfoLabel(Collectibles)
+end
 
 
 ThemeManager:SetLibrary(Library)
 ThemeManager:SetFolder("Orchard")
 ThemeManager:ApplyToTab(Tabs.Settings)
 
-local Credits = Tabs.Settings:AddRightGroupbox("CREDITS")
+do
+	local Credits = Tabs.Settings:AddRightGroupbox("CREDITS")
 
-Credits:AddLabel("Inori - UI Library")
-Credits:AddLabel("Wally - UI Library")
-Credits:AddLabel("Stefanuk - UI Library")
-Credits:AddLabel("mstudio45 - UI Library")
-Credits:AddLabel("6F4H - UI Library")
-Credits:AddLabel("Lunarbine - Scripting")
+	Credits:AddLabel("Inori - UI Library")
+	Credits:AddLabel("Wally - UI Library")
+	Credits:AddLabel("Stefanuk - UI Library")
+	Credits:AddLabel("mstudio45 - UI Library")
+	Credits:AddLabel("6F4H - UI Library")
+	Credits:AddLabel("Lunarbine - Scripting")
 
-Credits:AddButton("Discord Server", NotImplemented)
-Credits:AddButton("Copy Script", NotImplemented):AddButton("Unload Script", function()
-	Library:Unload()
-end)
+	Credits:AddButton("Discord Server", NotImplemented)
+	Credits:AddButton("Copy Script", NotImplemented):AddButton("Unload Script", function()
+		Library:Unload()
+	end)
 
-Library:AddMenuKeybind(Credits, {
-	Text = "Menu Bind",
-	Default = "RightAlt"
-})
+	Library:AddMenuKeybind(Credits, {
+		Text = "Menu Bind",
+		Default = "RightAlt"
+	})
 
-ShowWatermark = Credits:AddToggle("ShowWatermark", {
-	Text = "Show Watermark",
-	Default = false,
-	Callback = UpdateWatermark
-})
+	ShowWatermark = Credits:AddToggle("ShowWatermark", {
+		Text = "Show Watermark",
+		Default = false,
+		Callback = UpdateWatermark
+	})
 
-local WatermarkSettings = Credits:AddDependencyBox()
+	local WatermarkSettings = Credits:AddDependencyBox()
 
-WatermarkInfo = WatermarkSettings:AddDropdown("WatermarkInfo", {
-	Values = { "Time", "Elapsed" },
-	AllowNull = true,
-	Text = "Watermark Info",
-	Multi = true,
-	Callback = UpdateWatermark
-})
+	WatermarkInfo = WatermarkSettings:AddDropdown("WatermarkInfo", {
+		Values = { "Time", "Elapsed" },
+		AllowNull = true,
+		Text = "Watermark Info",
+		Multi = true,
+		Callback = UpdateWatermark
+	})
 
-WatermarkSettings:AddButton("Reset Watermark Position", function()
-	Library:ResetWatermarkPosition()
-end)
+	WatermarkSettings:AddButton("Reset Watermark Position", function()
+		Library:ResetWatermarkPosition()
+	end)
 
-WatermarkSettings:SetupDependencies({
-	{ ShowWatermark, true }
-})
+	WatermarkSettings:SetupDependencies({
+		{ ShowWatermark, true }
+	})
+end
 
 
 SaveManager:SetFolder("Orchard")
@@ -2773,6 +3329,14 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		if changed then
 			UpdateQuestInfo()
 		end
+		if payload.Fruit ~= nil or payload.Chikara ~= nil then
+			UpdateCollectibleInfo()
+		end
+	elseif
+		eventName == "Notify"
+		and payload == "You are collecting Chikara shards too quickly."
+	then
+		lastCrateClaim = os.clock()
 	elseif eventName == "QUpdate" and type(payload) == "table" then
 		if type(payload.NPCTbl) == "table" then
 			for npcName, q in payload.NPCTbl do
@@ -2830,8 +3394,9 @@ end)
 Library:Loop(0.4, function()
 	UpdateTrainingInfo()
 	UpdateUpgradeInfo()
-	UpdateClassInfo()
 	UpdateQuestInfo()
+	UpdateClassInfo()
+	UpdateCollectibleInfo()
 end)
 
 Library:Loop(1.5, function()
@@ -2842,6 +3407,7 @@ Library:Loop(1.5, function()
 end)
 
 SyncDailyQuests()
-UpdateClassInfo()
 UpdateQuestInfo()
+UpdateClassInfo()
+UpdateCollectibleInfo()
 UpdateWatermark()

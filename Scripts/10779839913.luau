@@ -90,13 +90,13 @@ local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
 
 local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly" }
 
-local COLOR_HEADER = "#94A3B8"
-local COLOR_LABEL = "#8B949E"
-local COLOR_VALUE = "#F1F5F9"
-local COLOR_MUTED = "#64748B"
-local COLOR_SUCCESS = "#6BCB77"
-local COLOR_ACTIVE = "#60A5FA"
-local COLOR_AVAILABLE = "#FBBF24"
+local COLOR_LABEL = "#E2E8F0"
+local COLOR_VALUE = "#FFFFFF"
+local COLOR_SECONDARY = "#94A3B8"
+local COLOR_MUTED = "#6E7681"
+local COLOR_SUCCESS = "#4ADE80"
+local COLOR_ACTIVE = "#38BDF8"
+local COLOR_AVAILABLE = "#FACC15"
 
 local CHAMPION_NAMES: { [string]: string } = {
 	["1"] = "Levi",
@@ -169,7 +169,7 @@ local CHAMPION_NAMES: { [string]: string } = {
 	["70"] = "Uzui",
 	["71"] = "Gyutaro",
 	["72"] = "Natsu",
-	["73"] = "Nicholas",
+	["73"] = "Nicholas the Renegade",
 	["74"] = "Cha Hae-In",
 	["75"] = "Baek Yoonho",
 	["76"] = "Beru",
@@ -369,8 +369,8 @@ end
 
 
 local function FormatColor(color: Color3?): string
-	if typeof(color) ~= "Color3" then return COLOR_VALUE end
-	if color.R == 0 and color.G == 0 and color.B == 0 then return COLOR_VALUE end
+	if typeof(color) ~= "Color3" then return "#FFFFFF" end
+	if color.R == 0 and color.G == 0 and color.B == 0 then return "#CBD5E1" end
 
 	if 0.299 * color.R + 0.587 * color.G + 0.114 * color.B < 0.38 then
 		local h, s, v = color:ToHSV()
@@ -398,11 +398,25 @@ local function FormatRichLine(title: string, valueHtml: string): string
 end
 
 local function FormatInfoLine(title: string, value: string?, color: Color3?): string
-	local hex = if value then FormatColor(color) else COLOR_MUTED
+	local hex = if value then FormatColor(color) else COLOR_SECONDARY
 	return FormatRichLine(
 		title,
 		string.format('<font color="%s">%s</font>', hex, EscapeRichText(value or "None"))
 	)
+end
+
+local function StyleTitleLabel(label: TextLabel, title: string): ()
+	label.RichText = false
+	label.Text = string.upper(title)
+	label.FontFace = Font.new(label.FontFace.Family, Enum.FontWeight.Bold)
+	label.TextColor3 = Library.AccentColor
+
+	local entry = Library.RegistryMap[label]
+	if entry then
+		entry.Properties.TextColor3 = "AccentColor"
+	else
+		Library:AddToRegistry(label, { TextColor3 = "AccentColor" })
+	end
 end
 
 local function StyleGroupboxTitles(tab): ()
@@ -416,12 +430,7 @@ local function StyleGroupboxTitles(tab): ()
 		-- The title and the collapse marker share the same parent.
 		for _, child in parent:GetChildren() do
 			if child:IsA("TextLabel") and child.Text == title then
-				child.RichText = true
-				child.Text = string.format(
-					'<font color="%s"><b>%s</b></font>',
-					COLOR_HEADER,
-					EscapeRichText(string.upper(title))
-				)
+				StyleTitleLabel(child, title)
 				break
 			end
 		end
@@ -432,12 +441,7 @@ local function AddSubheader(groupbox, title: string): ()
 	Elevate()
 
 	local label = groupbox:AddLabel("", false).TextLabel
-	label.RichText = true
-	label.Text = string.format(
-		'<font color="%s"><b>%s</b></font>',
-		COLOR_HEADER,
-		EscapeRichText(string.upper(title))
-	)
+	StyleTitleLabel(label, title)
 end
 
 local function CreateInfoLabel(groupbox): InfoLabelSetter
@@ -1324,7 +1328,7 @@ local function UpdateUpgradeInfo(): ()
 				'<font color="%s">%s</font> <font color="%s">(%s)</font>',
 				if info.canAfford then COLOR_SUCCESS else COLOR_VALUE,
 				EscapeRichText(multText),
-				if info.canAfford then COLOR_LABEL else COLOR_MUTED,
+				if info.canAfford then COLOR_SECONDARY else COLOR_MUTED,
 				EscapeRichText(costText)
 			)
 		table.insert(lines, FormatRichLine(stat, valueHtml))
@@ -1401,7 +1405,7 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			curText,
 			goalText,
-			COLOR_LABEL,
+			COLOR_SECONDARY,
 			EscapeRichText(specialName)
 		)
 	elseif qType == "Sword Kill" then
@@ -1410,7 +1414,7 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			curText,
 			goalText,
-			COLOR_LABEL
+			COLOR_SECONDARY
 		)
 	elseif qType == "Kill" then
 		return string.format(
@@ -1418,7 +1422,7 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			curText,
 			goalText,
-			COLOR_LABEL
+			COLOR_SECONDARY
 		)
 	elseif qType == "Boss" then
 		local bossLabel = if stageData.Boss and stageData.Boss ~= "Any"
@@ -1429,7 +1433,7 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			curText,
 			goalText,
-			COLOR_LABEL,
+			COLOR_SECONDARY,
 			EscapeRichText(bossLabel)
 		)
 	elseif qType == "OpenChampion" then
@@ -1439,7 +1443,7 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			curText,
 			goalText,
-			COLOR_LABEL,
+			COLOR_SECONDARY,
 			label
 		)
 	elseif qType == "VisitTrainingArea" then
@@ -1457,12 +1461,12 @@ local function FormatStageProgress(
 			COLOR_VALUE,
 			done,
 			#statsList,
-			COLOR_LABEL
+			COLOR_SECONDARY
 		)
 	elseif qType == "TalkTo" then
 		return string.format(
 			'<font color="%s">Talk to</font> <font color="%s">%s</font>',
-			COLOR_LABEL,
+			COLOR_SECONDARY,
 			COLOR_VALUE,
 			EscapeRichText(tostring(stageData.NPCName or ""))
 		)
@@ -1472,7 +1476,7 @@ local function FormatStageProgress(
 		'<font color="%s">%s</font> <font color="%s">(%s/%s)</font>',
 		COLOR_VALUE,
 		EscapeRichText(tostring(stageData.Title or "")),
-		COLOR_LABEL,
+		COLOR_SECONDARY,
 		curText,
 		goalText
 	)
@@ -1482,6 +1486,9 @@ local function UpdateQuestInfo(): ()
 	if not SetQuestInfo then return end
 
 	local selected = Options.QuestTarget.Value
+	local turnInLines: { string } = {}
+	local activeLines: { string } = {}
+	local availableLines: { string } = {}
 	local lines: { string } = {}
 	local totalNPCs = 0
 	local allCompleted = true
@@ -1503,51 +1510,53 @@ local function UpdateQuestInfo(): ()
 		if item.status == "Completed" then
 			table.insert(
 				lines,
-				FormatRichLine(
-					item.npc,
-					string.format('<font color="%s">Completed</font>', COLOR_SUCCESS)
+				string.format(
+					'<font color="%s">%s:</font> <font color="%s">Completed</font>',
+					COLOR_MUTED,
+					EscapeRichText(item.npc),
+					COLOR_SUCCESS
 				)
 			)
 		elseif item.status == "Locked" then
 			table.insert(
 				lines,
-				FormatRichLine(
-					item.npc,
-					string.format('<font color="%s">Locked</font>', COLOR_MUTED)
+				string.format(
+					'<font color="%s">%s:</font> <font color="%s">Locked</font>',
+					COLOR_MUTED,
+					EscapeRichText(item.npc),
+					COLOR_MUTED
 				)
 			)
 		elseif item.status == "Available" then
-			local color = if item.canComplete then COLOR_AVAILABLE else COLOR_MUTED
 			table.insert(
-				lines,
+				availableLines,
 				FormatRichLine(
 					item.npc,
-					string.format('<font color="%s">Not Started</font>', color)
+					string.format('<font color="%s">Not Started</font>', COLOR_AVAILABLE)
 				)
 			)
 		elseif item.readyToTurnIn then
 			table.insert(
-				lines,
+				turnInLines,
 				FormatRichLine(
 					item.npc,
 					string.format(
 						'<font color="%s">Turn In</font> <font color="%s">(%d/%d)</font>',
 						COLOR_SUCCESS,
-						COLOR_MUTED,
+						COLOR_SECONDARY,
 						item.stageNum,
 						item.totalStages
 					)
 				)
 			)
 		else
-			local color = if item.canComplete then COLOR_ACTIVE else COLOR_VALUE
 			table.insert(
-				lines,
+				activeLines,
 				FormatRichLine(
 					item.npc,
 					string.format(
 						'<font color="%s">%d/%d</font>',
-						color,
+						COLOR_ACTIVE,
 						item.stageNum,
 						item.totalStages
 					)
@@ -1562,13 +1571,23 @@ local function UpdateQuestInfo(): ()
 						progressText
 					)
 					else FormatRichLine("Progress", progressText)
-				table.insert(lines, progressLine)
+				table.insert(activeLines, progressLine)
 			end
 		end
 
 		if selected ~= "Auto" then
 			break
 		end
+	end
+
+	for _, line in turnInLines do
+		table.insert(lines, line)
+	end
+	for _, line in activeLines do
+		table.insert(lines, line)
+	end
+	for _, line in availableLines do
+		table.insert(lines, line)
 	end
 
 	if #lines == 0 then

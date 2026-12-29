@@ -2,9 +2,10 @@ if game.GameId ~= 10779839913 then return end
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
 local Workspace = game:GetService("Workspace")
 
 local ROOT =
@@ -86,6 +87,12 @@ local SetUpgradeInfo: InfoLabelSetter?
 local ShowWatermark: ValueControl<boolean>
 local WatermarkInfo: ValueControl<WatermarkSelection>
 
+
+local function Elevate(): ()
+	if setthreadidentity then
+		pcall(setthreadidentity, 8)
+	end
+end
 
 local function NotImplemented(): boolean
 	Win32.SetLastError(ERROR_CALL_NOT_IMPLEMENTED)
@@ -216,6 +223,8 @@ local function FormatInfoLine(title: string, value: string?, color: Color3?): st
 end
 
 local function StyleGroupboxTitles(tab): ()
+	Elevate()
+
 	for title, groupbox in tab.Groupboxes do
 		local container = groupbox.Container
 		local parent = container and container.Parent
@@ -236,11 +245,20 @@ local function StyleGroupboxTitles(tab): ()
 end
 
 local function CreateInfoLabel(groupbox): InfoLabelSetter
+	Elevate()
+
 	local label = groupbox:AddLabel("", true).TextLabel
 	label.RichText = true
+
+	local params = Instance.new("GetTextBoundsParams")
+	params.RichText = true
+
 	local lastWidth = 0
+	local measureVersion = 0
 
 	return function(text: string)
+		Elevate()
+
 		local width = label.AbsoluteSize.X
 		if label.Text == text and width == lastWidth then return end
 
@@ -248,13 +266,19 @@ local function CreateInfoLabel(groupbox): InfoLabelSetter
 		lastWidth = width
 		if width <= 0 then return end
 
-		-- Measure only the rendered text so the tags do not affect wrapping.
-		local _, height = Library:GetTextBounds(
-			label.ContentText,
-			label.Font,
-			label.TextSize,
-			Vector2.new(width, math.huge)
-		)
+		measureVersion += 1
+		local currentVersion = measureVersion
+
+		params.Text = text
+		params.Font = label.FontFace
+		params.Size = label.TextSize
+		params.Width = width
+
+		local ok, bounds = pcall(TextService.GetTextBoundsAsync, TextService, params)
+		Elevate()
+		if currentVersion ~= measureVersion or not label.Parent then return end
+
+		local height = if ok then bounds.Y else label.TextBounds.Y
 		label.Size = UDim2.new(1, -4, 0, math.max(15, height))
 		groupbox:Resize()
 	end
@@ -275,7 +299,7 @@ local function GetBestChampionForTraining(
 	local bestChampion, bestIndex
 	local bestScore, bestCoefficient = 0, 0
 
-	for index, entry in ipairs(inventory) do
+	for index, entry in inventory do
 		local id = type(entry) == "table" and entry[1]
 		local champion = id and Champions.Items[tostring(id)]
 		local trainer = champion and champion.Abilities and champion.Abilities.AutoTrainer
@@ -695,10 +719,13 @@ local function UpdateWatermark(): ()
 end
 
 
+local windowFooter = string.format("%s | %s", GetServer(), Places.getDisplayName() or "Unknown")
+Elevate()
+
 local Window = Library:CreateWindow({
 	Title = "[🎟️NEW PASSES] OG Anime Fighting Simulator",
 	Center = true,
-	Footer = string.format("%s | %s", GetServer(), Places.getDisplayName() or "Unknown"),
+	Footer = windowFooter,
 	AutoShow = true,
 	KeybindNotify = false
 })
@@ -846,7 +873,7 @@ Library:Spawn(function()
 end)
 
 Library:OnCharacter(function(character, CharacterMaid)
-	CharacterMaid:GiveTask(RunService.Heartbeat:Connect(function()
+	CharacterMaid:GiveTask(RunService.PreSimulation:Connect(function()
 		if not character:FindFirstChild("HumanoidRootPart") then
 			return
 		end

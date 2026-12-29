@@ -100,17 +100,6 @@ local CRATE_COOLDOWN = 3.75
 local CRATE_SETTLE = 4.1
 local FRUIT_REMOVE_COST = 50
 
-local FRUIT_NAMES: { [string]: string } = {
-	["1"] = "Bomu Bomu no Mi",
-	["2"] = "Gomu Gomu no Mi",
-	["3"] = "Goro Goro no Mi",
-	["4"] = "Gura Gura no Mi",
-	["5"] = "Yami Yami no Mi",
-	["6"] = "Uo Uo no Mi, Model: Seiryu",
-	["8"] = "Magu Magu no Mi",
-	["12"] = "Moku Moku no Mi"
-}
-
 local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly", "AutoClass" }
 
 local COLOR_LABEL = "#E2E8F0"
@@ -295,7 +284,6 @@ type CrateTarget = {
 type FruitTarget = {
 	id: string,
 	name: string,
-	animeName: string,
 	model: Model,
 	clickBox: BasePart,
 	clickDetector: ClickDetector
@@ -1511,13 +1499,6 @@ local fruitExactLookup: { [string]: string } = {}
 local fruitMeshLookup: { [string]: string } = {}
 local lastCrateClaim = 0
 
-local function GetFruitName(id: string?, item: FruitItem?): string?
-	if id and FRUIT_NAMES[id] then
-		return FRUIT_NAMES[id]
-	end
-	return item and item.Name
-end
-
 local function GetFruitNames(): { string }
 	local ids: { string } = {}
 	for id, item in Fruit.Items do
@@ -1531,9 +1512,9 @@ local function GetFruitNames(): { string }
 
 	local names: { string } = {}
 	for _, id in ids do
-		local name = GetFruitName(id, Fruit.Items[id] :: FruitItem?)
-		if name then
-			table.insert(names, name)
+		local item = Fruit.Items[id] :: FruitItem?
+		if item then
+			table.insert(names, item.Name)
 		end
 	end
 	return names
@@ -1663,7 +1644,6 @@ local function ScanContainerForFruit(container: Instance?): FruitTarget?
 			return {
 				id = fruitId,
 				name = item.Name,
-				animeName = GetFruitName(fruitId, item) or item.Name,
 				model = child,
 				clickBox = clickBox,
 				clickDetector = detector
@@ -1686,10 +1666,10 @@ local function GetWorldDevilFruit(): FruitTarget?
 	return ScanContainerForFruit(Workspace)
 end
 
-local function CanClaimDevilFruit(fruitId: string, animeName: string): boolean
+local function CanClaimDevilFruit(fruitId: string, fruitName: string): boolean
 	local selectedOption = Options.SelectedFruits
 	local selected = selectedOption and selectedOption.Value
-	if type(selected) ~= "table" or not selected[animeName] then
+	if type(selected) ~= "table" or not selected[fruitName] then
 		return false
 	end
 
@@ -2152,12 +2132,12 @@ local function UpdateFruitInfo(): ()
 
 	local worldLine = FormatInfoLine(
 		"Devil Fruit",
-		worldFruit and worldFruit.animeName,
+		worldFruit and worldFruit.name,
 		worldItem and worldItem.RarityColor
 	)
 	local equippedLine = FormatInfoLine(
 		"Equipped Fruit",
-		if equippedItem then GetFruitName(equippedId, equippedItem) else nil,
+		equippedItem and equippedItem.Name,
 		equippedItem and equippedItem.RarityColor
 	)
 	SetFruitInfo(worldLine .. "\n" .. equippedLine)
@@ -2874,7 +2854,7 @@ local function ClaimWorldTarget(
 
 	if isFruit then
 		local fruit = target :: FruitTarget
-		if not CanClaimDevilFruit(fruit.id, fruit.animeName) then
+		if not CanClaimDevilFruit(fruit.id, fruit.name) then
 			return false
 		end
 
@@ -2949,7 +2929,7 @@ local function SyncCollectibleWorker(): ()
 
 		if Toggles.AutoClaimFruits and Toggles.AutoClaimFruits.Value then
 			local worldFruit = GetWorldDevilFruit()
-			if worldFruit and CanClaimDevilFruit(worldFruit.id, worldFruit.animeName) then
+			if worldFruit and CanClaimDevilFruit(worldFruit.id, worldFruit.name) then
 				target = worldFruit
 				isFruit = true
 			end

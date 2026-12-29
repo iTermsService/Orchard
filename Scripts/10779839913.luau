@@ -29,10 +29,12 @@ local AutoRejoinController = require(Controllers:WaitForChild("AutoRejoinControl
 local TrainingGuideController = require(Controllers:WaitForChild("TrainingGuideController"))
 local BattlePass = require(Interface:WaitForChild("BattlePass"))
 local CategoryModule = require(Interface:WaitForChild("CategoryModule"))
+local ClassClient = require(Interface:WaitForChild("ClassClient"))
 local DialogueModule = require(Interface:WaitForChild("DialogueModule"))
 local NotifModule = require(Interface:WaitForChild("NotifModule"))
 local PlayerDataClient = require(Interface:WaitForChild("PlayerDataClient"))
 local StatModuleClient = require(Interface:WaitForChild("StatModuleClient"))
+local StoreModule = require(Interface:WaitForChild("StoreModule"))
 local WeeklyQuests = require(Interface:WaitForChild("WeeklyQuests"))
 
 local Dictionaries = ReplicatedStorage:WaitForChild("Dictionaries")
@@ -62,6 +64,7 @@ local STAT_COOLDOWNS: { [string]: number } = {
 }
 
 local UPGRADE_STATS = { "Strength", "Durability", "Chakra", "Sword", "Agility", "Speed", "Slayer" }
+local CLASS_STATS = { "Strength", "Sword", "Durability", "Chakra", "Agility", "Speed" }
 
 local QUEST_NPCS: { string } = {
 	"Boom",
@@ -88,7 +91,7 @@ local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
 	Doh = { key = "Stand", id = "5" }
 }
 
-local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly" }
+local EXCLUSIVE_WORKERS = { "TrainStat", "AutoClass", "AutoQuest", "AutoDaily", "AutoWeekly" }
 
 local COLOR_LABEL = "#E2E8F0"
 local COLOR_VALUE = "#FFFFFF"
@@ -97,6 +100,7 @@ local COLOR_MUTED = "#6E7681"
 local COLOR_SUCCESS = "#4ADE80"
 local COLOR_ACTIVE = "#38BDF8"
 local COLOR_AVAILABLE = "#FACC15"
+local COLOR_YEN = "#FACC15"
 
 local CHAMPION_NAMES: { [string]: string } = {
 	["1"] = "Levi",
@@ -198,6 +202,13 @@ type StatUpgradeInfo = {
 	canAfford: boolean
 }
 
+type ClassEntry = {
+	Name: string,
+	YenPerMin: number,
+	Price: number,
+	Requirements: { [string]: number }?
+}
+
 type QuestStage = {
 	Type: string,
 	Title: string?,
@@ -258,6 +269,7 @@ type WatermarkSelection = {
 
 local SetTrainingInfo: InfoLabelSetter?
 local SetUpgradeInfo: InfoLabelSetter?
+local SetClassInfo: InfoLabelSetter?
 local SetQuestInfo: InfoLabelSetter?
 
 local ShowWatermark: ValueControl<boolean>
@@ -370,13 +382,6 @@ end
 
 local function FormatColor(color: Color3?): string
 	if typeof(color) ~= "Color3" then return "#FFFFFF" end
-	if color.R == 0 and color.G == 0 and color.B == 0 then return "#000000" end
-
-	if 0.299 * color.R + 0.587 * color.G + 0.114 * color.B < 0.38 then
-		local h, s, v = color:ToHSV()
-		color = Color3.fromHSV(h, math.min(s, 0.85), math.max(v, 0.88))
-	end
-
 	return "#" .. color:ToHex():upper()
 end
 
@@ -747,6 +752,137 @@ local function UpgradeStat(stat: string): boolean
 	PlayerDataClient.Data.Stats[stat][2] = result[1]
 	PlayerDataClient.Data[info.currency] = result[2]
 	SyncUpgradeUI(stat, result[1], info.currency)
+	return true
+end
+
+local function GetClassState(): (ClassEntry?, ClassEntry?, string?)
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then
+		return nil, nil, nil
+	end
+
+	local currentId = tonumber(data.Class) or 1
+	local currentClass = Classes.Classes[tostring(currentId)]
+	local nextId = tostring(currentId + 1)
+	local nextClass = Classes.Classes[nextId]
+	return currentClass, nextClass, if nextClass then nextId else nil
+end
+
+local function GetUnmetClassStats(classEntry: ClassEntry): ({ string }, boolean)
+	local unmet: { string } = {}
+	local blocked = false
+	local data = PlayerDataClient.Data
+	local stats = type(data) == "table" and data.Stats
+	local reqs = classEntry.Requirements
+	if type(reqs) ~= "table" then
+		return unmet, blocked
+	end
+
+	for statName, reqVal in reqs do
+		local entry = type(stats) == "table" and stats[statName]
+		local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
+		if curVal < (tonumber(reqVal) or 0) then
+			if STAT_COOLDOWNS[statName] ~= nil then
+				table.insert(unmet, statName)
+			else
+				blocked = true
+			end
+		end
+	end
+
+	if #unmet > 1 then
+		local hasDurZone = false
+		if table.find(unmet, "Durability") ~= nil then
+			local durZone = TrainingGuideController.BestZones().Durability
+			hasDurZone = durZone ~= nil and not durZone.locked
+		end
+
+		table.sort(unmet, function(a: string, b: string): boolean
+			local ia = if a == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[a] or 0.54
+			local ib = if b == "Durability" and hasDurZone then 1.9 else STAT_COOLDOWNS[b] or 0.54
+			if ia ~= ib then return ia > ib end
+			return a < b
+		end)
+	end
+
+	return unmet, blocked
+end
+
+local function SyncClassUI(classId: string): ()
+	local cells = ClassClient.ClassCells
+	local cell = cells and cells[classId]
+	local view = cell and cell:FindFirstChild("View")
+	if view and view:IsA("TextButton") then
+		view.Text = "Achieved"
+	end
+
+	local nextCell = cells and cells[tostring((tonumber(classId) or 0) + 1)]
+	if nextCell then
+		local lock = nextCell:FindFirstChild("Lock")
+		if lock and lock:IsA("GuiObject") then
+			lock.Visible = false
+		end
+
+		local nextView = nextCell:FindFirstChild("View")
+		if nextView and nextView:IsA("GuiObject") then
+			nextView.Visible = true
+		end
+	end
+
+	local achievedClass = Classes.Classes[classId]
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = playerGui and playerGui:FindFirstChild("Main")
+	local category = main and main:FindFirstChild("Category")
+	local frames = category and category:FindFirstChild("Frames")
+	local classesFrame = frames and frames:FindFirstChild("Classes")
+	local classesContainer = classesFrame and classesFrame:FindFirstChild("Container")
+	local details = classesContainer and classesContainer:FindFirstChild("Details")
+	local classText = details and details:FindFirstChild("ClassText")
+	if
+		achievedClass
+		and classText
+		and classText:IsA("TextLabel")
+		and classText.Text == achievedClass.Name
+	then
+		local buy = details:FindFirstChild("Buy")
+		local buyLabel = buy and buy:FindFirstChild("TextLabel")
+		if buyLabel and buyLabel:IsA("TextLabel") then
+			buyLabel.Text = "Achieved"
+		end
+	end
+
+	SyncCurrencyUI("Yen")
+
+	local data = PlayerDataClient.Data
+	local currentId = tostring(type(data) == "table" and data.Class or classId)
+	local currentClass = Classes.Classes[currentId]
+	local statsFrame = frames and frames:FindFirstChild("Stats")
+	local statsContainer = statsFrame and statsFrame:FindFirstChild("Container")
+	local playerDetails = statsContainer and statsContainer:FindFirstChild("PlayerDetails")
+	local perMin = playerDetails and playerDetails:FindFirstChild("PerMinute")
+	local perMinValue = perMin and perMin:FindFirstChild("Value")
+	if currentClass and perMinValue and perMinValue:IsA("TextLabel") then
+		perMinValue.Text = ShortNumber.abr(currentClass.YenPerMin)
+	end
+
+	pcall(StoreModule.ScaleYen, currentId)
+end
+
+local function UpgradeClass(nextId: string, nextClass: ClassEntry): boolean
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then return false end
+	if (tonumber(data.Yen) or 0) < (tonumber(nextClass.Price) or 0) then
+		return false
+	end
+
+	local ok, result = pcall(GeneralFunction.InvokeServer, GeneralFunction, "Class", nextId)
+	if Library.Unloaded or not ok or type(result) ~= "table" or result[1] ~= "C" then
+		return false
+	end
+
+	PlayerDataClient.Data.Yen = result[2]
+	PlayerDataClient.Data.Class = nextId
+	SyncClassUI(nextId)
 	return true
 end
 
@@ -1353,6 +1489,93 @@ local function UpdateUpgradeInfo(): ()
 	)
 end
 
+local function FormatPercent(current: number, target: number): string
+	if target <= 0 then return "100.0%" end
+	return string.format("%.1f%%", math.clamp((current / target) * 100, 0, 100))
+end
+
+local function UpdateClassInfo(): ()
+	if not SetClassInfo then return end
+
+	local data = PlayerDataClient.Data
+	if type(data) ~= "table" then
+		SetClassInfo(FormatInfoLine("Current", nil))
+		return
+	end
+
+	local currentClass, nextClass = GetClassState()
+	local lines = { FormatInfoLine("Current", currentClass and currentClass.Name) }
+	if not nextClass then
+		table.insert(
+			lines,
+			FormatRichLine(
+				"Next",
+				string.format('<font color="%s">Max Class Reached</font>', COLOR_SUCCESS)
+			)
+		)
+		SetClassInfo(table.concat(lines, "\n"))
+		return
+	end
+
+	table.insert(lines, FormatInfoLine("Next", nextClass.Name))
+
+	local curIncome = EscapeRichText(ShortNumber.abr(currentClass and currentClass.YenPerMin or 0))
+	local nextIncome = EscapeRichText(ShortNumber.abr(nextClass.YenPerMin or 0))
+	local incomeHtml = string.format(
+		'<font color="%s">%s -&gt; %s</font> <font color="%s">Yen/Min</font>',
+		COLOR_VALUE,
+		curIncome,
+		nextIncome,
+		COLOR_YEN
+	)
+	table.insert(lines, FormatRichLine("Income", incomeHtml))
+
+	local stats = data.Stats
+	local reqs = nextClass.Requirements
+	if type(reqs) == "table" then
+		for _, statName in CLASS_STATS do
+			local reqVal = reqs[statName]
+			if not reqVal then continue end
+
+			local entry = type(stats) == "table" and stats[statName]
+			local curVal = if type(entry) == "table" then tonumber(entry[1]) or 0 else 0
+			local met = curVal >= reqVal
+			local statHex = FormatColor(TrainingGuideController.ColourOf(statName))
+			local curText = EscapeRichText(ShortNumber.abr(curVal))
+			local reqText = EscapeRichText(ShortNumber.abr(reqVal))
+			local line = string.format(
+				'<font color="%s">%s:</font> <font color="%s">%s/%s</font> '
+					.. '<font color="%s">(%s)</font>',
+				statHex,
+				EscapeRichText(statName),
+				if met then COLOR_SUCCESS else COLOR_VALUE,
+				curText,
+				reqText,
+				if met then COLOR_SECONDARY else COLOR_MUTED,
+				FormatPercent(curVal, reqVal)
+			)
+			table.insert(lines, line)
+		end
+	end
+
+	local price = tonumber(nextClass.Price) or 0
+	local yen = tonumber(data.Yen) or 0
+	local affordable = yen >= price
+	local yenLine = string.format(
+		'<font color="%s">Yen:</font> <font color="%s">%s/%s</font> '
+			.. '<font color="%s">(%s)</font>',
+		COLOR_YEN,
+		if affordable then COLOR_SUCCESS else COLOR_VALUE,
+		EscapeRichText(ShortNumber.abr(yen)),
+		EscapeRichText(ShortNumber.abr(price)),
+		if affordable then COLOR_SECONDARY else COLOR_MUTED,
+		FormatPercent(yen, price)
+	)
+	table.insert(lines, yenLine)
+
+	SetClassInfo(table.concat(lines, "\n"))
+end
+
 local function FormatStageProgress(
 	npcName: string,
 	stageData: QuestStage?,
@@ -1912,6 +2135,65 @@ local function AutoUpgrade(isEnabled: boolean): ()
 end
 
 
+local ClassRunner = Library.Maid.new()
+local classSession = 0
+
+local function AutoClass(isEnabled: boolean): ()
+	ClassRunner:DoCleaning()
+	classSession += 1
+	origin = nil
+	if not isEnabled then return end
+
+	local mySession = classSession
+	local function IsActive(): boolean
+		return not Library.Unloaded and classSession == mySession
+	end
+
+	StopOtherWorkers("AutoClass")
+	WatchCharacter(ClassRunner)
+
+	ClassRunner.Loop = Library:Loop(0.05, function()
+		if not IsActive() then return end
+
+		local _, nextClass, nextId = GetClassState()
+		if not nextClass or not nextId then
+			RestoreOrigin(ClassRunner)
+			task.wait(0.45)
+			return
+		end
+
+		local unmet, blocked = GetUnmetClassStats(nextClass)
+		if #unmet == 0 then
+			RestoreOrigin(ClassRunner)
+			if blocked then
+				task.wait(0.45)
+				return
+			end
+
+			if UpgradeClass(nextId, nextClass) then
+				if IsActive() then
+					UpdateClassInfo()
+				end
+			elseif IsActive() then
+				task.wait(0.35)
+			end
+			return
+		end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+			return
+		end
+
+		local targetStat = unmet[1]
+		local dualSword = targetStat == "Durability" and table.find(unmet, "Sword") ~= nil
+		StepTraining(ClassRunner, root, humanoid, targetStat, true, dualSword)
+	end)
+end
+
+
 local QuestRunner = Library.Maid.new()
 local questSession = 0
 
@@ -2264,11 +2546,22 @@ QuestsBox:AddToggle("AutoWeekly", {
 })
 
 
+local Classes = Tabs.Main:AddLeftGroupbox("CLASS PROGRESSION")
+
+Classes:AddToggle("AutoClass", {
+	Text = "Auto Next Class",
+	Callback = AutoClass
+})
+
+Classes:AddBlank(3)
+SetClassInfo = CreateInfoLabel(Classes)
+
+
 ThemeManager:SetLibrary(Library)
 ThemeManager:SetFolder("Orchard")
 ThemeManager:ApplyToTab(Tabs.Settings)
 
-local Credits = Tabs.Settings:AddRightGroupbox("Credits")
+local Credits = Tabs.Settings:AddRightGroupbox("CREDITS")
 
 Credits:AddLabel("Inori - UI Library")
 Credits:AddLabel("Wally - UI Library")
@@ -2537,6 +2830,7 @@ end)
 Library:Loop(0.4, function()
 	UpdateTrainingInfo()
 	UpdateUpgradeInfo()
+	UpdateClassInfo()
 	UpdateQuestInfo()
 end)
 
@@ -2548,5 +2842,6 @@ Library:Loop(1.5, function()
 end)
 
 SyncDailyQuests()
+UpdateClassInfo()
 UpdateQuestInfo()
 UpdateWatermark()

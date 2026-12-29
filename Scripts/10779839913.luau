@@ -370,7 +370,7 @@ end
 
 local function FormatColor(color: Color3?): string
 	if typeof(color) ~= "Color3" then return "#FFFFFF" end
-	if color.R == 0 and color.G == 0 and color.B == 0 then return "#CBD5E1" end
+	if color.R == 0 and color.G == 0 and color.B == 0 then return "#000000" end
 
 	if 0.299 * color.R + 0.587 * color.G + 0.114 * color.B < 0.38 then
 		local h, s, v = color:ToHSV()
@@ -398,11 +398,25 @@ local function FormatRichLine(title: string, valueHtml: string): string
 end
 
 local function FormatInfoLine(title: string, value: string?, color: Color3?): string
+	local text = EscapeRichText(value or "None")
+	if
+		value
+		and typeof(color) == "Color3"
+		and color.R == 0
+		and color.G == 0
+		and color.B == 0
+	then
+		return FormatRichLine(
+			title,
+			string.format(
+				'<stroke color="#FFFFFF" thickness="1"><font color="#000000">%s</font></stroke>',
+				text
+			)
+		)
+	end
+
 	local hex = if value then FormatColor(color) else COLOR_SECONDARY
-	return FormatRichLine(
-		title,
-		string.format('<font color="%s">%s</font>', hex, EscapeRichText(value or "None"))
-	)
+	return FormatRichLine(title, string.format('<font color="%s">%s</font>', hex, text))
 end
 
 local function StyleTitleLabel(label: TextLabel, title: string): ()

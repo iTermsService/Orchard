@@ -2131,7 +2131,7 @@ local function UpdateCrateInfo(): ()
 
 	local crateCount = #GetChikaraCrates()
 	local cratesLine = FormatRichLine(
-		"Crates",
+		"Chikara Crates",
 		string.format(
 			'<font color="%s">%d</font>',
 			if crateCount > 0 then COLOR_CHIKARA else COLOR_SECONDARY,
@@ -3093,12 +3093,12 @@ do
 	AddSubheader(Quests, "DAILY / WEEKLY QUESTS")
 
 	Quests:AddToggle("AutoDaily", {
-		Text = "Daily Quests",
+		Text = "Auto Daily Quests",
 		Callback = AutoDaily
 	})
 
 	Quests:AddToggle("AutoWeekly", {
-		Text = "Weekly Quests",
+		Text = "Auto Weekly Quests",
 		Callback = AutoWeekly
 	})
 end
@@ -3107,29 +3107,32 @@ end
 do
 	local Classes = Tabs.Main:AddLeftGroupbox("CLASS PROGRESSION")
 
+	SetClassInfo = CreateInfoLabel(Classes)
+	Classes:AddBlank(3)
+
 	Classes:AddToggle("AutoClass", {
 		Text = "Auto Next Class",
 		Callback = AutoClass
 	})
-
-	Classes:AddBlank(3)
-	SetClassInfo = CreateInfoLabel(Classes)
 end
 
 
 do
 	local Collectibles = Tabs.Main:AddRightGroupbox("CHIKARA CRATES")
 
+	SetCrateInfo = CreateInfoLabel(Collectibles)
+	Collectibles:AddBlank(3)
+
 	Collectibles:AddToggle("AutoClaimCrates", {
 		Text = "Auto Claim Crates",
 		Callback = SyncCollectibleWorker
 	})
 
-	Collectibles:AddBlank(3)
-	SetCrateInfo = CreateInfoLabel(Collectibles)
-
 	Collectibles:AddDivider()
 	AddSubheader(Collectibles, "DEVIL FRUITS")
+
+	SetFruitInfo = CreateInfoLabel(Collectibles)
+	Collectibles:AddBlank(3)
 
 	Collectibles:AddDropdown("SelectedFruits", {
 		Values = GetFruitNames(),
@@ -3143,9 +3146,6 @@ do
 		Text = "Auto Claim Fruits",
 		Callback = SyncCollectibleWorker
 	})
-
-	Collectibles:AddBlank(3)
-	SetFruitInfo = CreateInfoLabel(Collectibles)
 end
 
 

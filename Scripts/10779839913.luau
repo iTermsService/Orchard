@@ -2,6 +2,7 @@ if game.GameId ~= 10779839913 then return end
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -21,6 +22,7 @@ local Win32 = loadstring(
 
 local Configs = ReplicatedStorage:WaitForChild("Configs")
 local Calculations = require(Configs:WaitForChild("Calculations"))
+local ChikaraChampionSlots = require(Configs:WaitForChild("ChikaraChampionSlots"))
 local Places = require(Configs:WaitForChild("Places"))
 local WeeklyQuestsConfig = require(Configs:WaitForChild("WeeklyQuests"))
 
@@ -29,8 +31,10 @@ local Controllers = Client:WaitForChild("Controllers")
 local Interface = Client:WaitForChild("Game"):WaitForChild("Interface")
 local AutoRejoinController = require(Controllers:WaitForChild("AutoRejoinController"))
 local TrainingGuideController = require(Controllers:WaitForChild("TrainingGuideController"))
+local AuraHandler = require(Interface:WaitForChild("AuraHandler"))
 local BattlePass = require(Interface:WaitForChild("BattlePass"))
 local CategoryModule = require(Interface:WaitForChild("CategoryModule"))
+local ChampionsClient = require(Interface:WaitForChild("ChampionsClient"))
 local ClassClient = require(Interface:WaitForChild("ClassClient"))
 local DialogueModule = require(Interface:WaitForChild("DialogueModule"))
 local NotifModule = require(Interface:WaitForChild("NotifModule"))
@@ -41,13 +45,16 @@ local StoreModule = require(Interface:WaitForChild("StoreModule"))
 local WeeklyQuests = require(Interface:WaitForChild("WeeklyQuests"))
 
 local Dictionaries = ReplicatedStorage:WaitForChild("Dictionaries")
+local Auras = require(Dictionaries:WaitForChild("Auras"))
 local Champions = require(Dictionaries:WaitForChild("Champions"))
 local Classes = require(Dictionaries:WaitForChild("Classes"))
-local Fruit = require(Dictionaries:WaitForChild("Specials"):WaitForChild("Fruit"))
 local Quests = require(Dictionaries:WaitForChild("Quests"))
+local SpecialsFolder = Dictionaries:WaitForChild("Specials")
+local Fruit = require(SpecialsFolder:WaitForChild("Fruit"))
 local Stats = require(Dictionaries:WaitForChild("Stats"))
 local Marketplace = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Marketplace"))
 local RSPackage = ReplicatedStorage:WaitForChild("RSPackage")
+local ProductsPasses = require(RSPackage:WaitForChild("Modules"):WaitForChild("ProductsPasses"))
 local ShortNumber = require(RSPackage:WaitForChild("Modules"):WaitForChild("ShortNumber"))
 local Events = RSPackage:WaitForChild("Events")
 local GeneralEvent = Events:WaitForChild("GeneralEvent") :: RemoteEvent
@@ -111,6 +118,118 @@ local COLOR_ACTIVE = "#38BDF8"
 local COLOR_AVAILABLE = "#FACC15"
 local COLOR_YEN = "#FFDF94"
 local COLOR_CHIKARA = "#FF90EB"
+local COLOR_SPIRIT = "#C8FF8C"
+local COLOR_DANGER = "#F87171"
+
+local SPECIAL_COST = 5000
+local SHOP_COOLDOWN = 2.1
+local AURA_COOLDOWN = 3.1
+
+local SPECIAL_CATEGORIES: { { label: string, key: string, update: string } } = {
+	{ label = "Stands", key = "Stand", update = "UpdateStands" },
+	{ label = "Kagune", key = "Kagune", update = "UpdateKagunes" },
+	{ label = "Quirks", key = "Quirk", update = "UpdateQuirks" },
+	{ label = "Grimoires", key = "Grimoire", update = "UpdateGrimoires" },
+	{ label = "Breathing Styles", key = "BreathStyles", update = "UpdateBreaths" },
+	{ label = "Kekkei Genkai", key = "Bloodlines", update = "UpdateBloodines" },
+	{ label = "Armament Full Control Art", key = "Arnament", update = "UpdateArnaments" },
+	{ label = "Ignition Abilities", key = "Pyrokinesis", update = "UpdatePyrokinesis" },
+	{ label = "Cursed Techniques", key = "CursedTechniques", update = "UpdateTechnique" },
+	{ label = "Nen", key = "Nen", update = "UpdateNen" },
+	{ label = "Magic", key = "MagicRelease", update = "UpdateMagicRelease" }
+}
+
+local SPECIAL_NAMES: { [string]: { [string]: string } } = {
+	Stand = {
+		["Hierophant Lime"] = "Hierophant Green",
+		["Magician's Crimson"] = "Magician's Red",
+		["Purple Smog"] = "Purple Haze",
+		["Killer King"] = "Killer Queen",
+		["Celestial Diamond"] = "Star Platinum",
+		["Time Crusader"] = "The World",
+		["Celestial Diamond Over Heaven"] = "Star Platinum Over Heaven",
+		["Guardian's Arm"] = "Tusk ACT4",
+		["Crafted in Heaven"] = "Made in Heaven",
+		["Lord Crimson"] = "King Crimson"
+	},
+	Kagune = {
+		["Eye Patch"] = "Ken Kaneki's Rinkaku",
+		["Jason"] = "Yakumo Oomori's Rinkaku",
+		["Centipede"] = "Centipede Kakuja",
+		["One Eye"] = "One-Eyed Owl",
+		["Blue Steel"] = "Tatara's Kakuja"
+	},
+	Quirk = {
+		["Belly Laser"] = "Navel Laser",
+		["Cremation"] = "Blueflame",
+		["Half-Hot Half-Cold"] = "Half-Cold Half-Hot",
+		["One For Everything"] = "One For All",
+		["Hell Flame"] = "Hellflame"
+	},
+	Grimoire = {
+		["Water Grimoire"] = "Water Magic",
+		["Wind Grimoire"] = "Wind Magic",
+		["Demon Grimoire"] = "Anti Magic"
+	},
+	BreathStyles = {
+		["Water Style"] = "Water Breathing",
+		["Thunder Style"] = "Thunder Breathing",
+		["Wind Style"] = "Wind Breathing",
+		["Sound Style"] = "Sound Breathing",
+		["Flame Style"] = "Flame Breathing",
+		["Moon Style"] = "Moon Breathing"
+	},
+	Bloodlines = {
+		["Copy Eyes"] = "Sharingan",
+		["White Eyes"] = "Byakugan",
+		["Itachu's Copy Eyes"] = "Itachi's Mangekyo Sharingan",
+		["Ripple Eyes"] = "Rinnegan"
+	},
+	Arnament = {
+		["Support Arnament"] = "ALfheim Magic",
+		["Vecta Sword"] = "Emperor Vector",
+		["Black Swordsman Armament"] = "Elucidator & Dark Repulser",
+		["Time Sword"] = "Time Piercing Sword"
+	},
+	Pyrokinesis = {
+		["Electricity"] = "Haumea's Electricity",
+		["Radiation"] = "Radioactive Flames",
+		["Devil's Flame"] = "Devil's Footprints"
+	},
+	CursedTechniques = {
+		["Straw Doll"] = "Straw Doll Technique",
+		["Ratio"] = "Ratio Technique",
+		["Volcano"] = "Disaster Flames"
+	},
+	Nen = {
+		["Hisoka"] = "Bungee Gum",
+		["Kelloa"] = "Godspeed",
+		["Gon"] = "Jajanken",
+		["Buddha"] = "100-Type Guanyin Bodhisattva"
+	},
+	MagicRelease = {
+		["Ice Maker"] = "Ice-Make",
+		["Fire Dragon Slayer"] = "Fire Dragon Slayer Magic",
+		["Lightning Dragon Slayer"] = "Lightning Dragon Slayer Magic"
+	}
+}
+
+local CAPSULE_BOARDS: { { label: string, id: number } } = {
+	{ label = "Chikara (5K)", id = 1 },
+	{ label = "Chikara (10K)", id = 3 },
+	{ label = "Spirit (20K)", id = 2 },
+	{ label = "Spirit (25M)", id = 4 },
+	{ label = "Spirit (3T)", id = 5 }
+}
+
+local AURA_CHESTS: { { label: string, key: string, isBody: boolean } } = {
+	{ label = "Christmas (Sword)", key = "Christmas", isBody = false },
+	{ label = "Gold (Sword)", key = "Gold", isBody = false },
+	{ label = "Dark (Body)", key = "Dark", isBody = true },
+	{ label = "Electric (Sword)", key = "Electric", isBody = false },
+	{ label = "Sayan (Body)", key = "Sayan", isBody = true },
+	{ label = "Burning (Sword)", key = "Burning", isBody = false }
+}
 
 local CHAMPION_NAMES: { [string]: string } = {
 	["1"] = "Levi",
@@ -289,6 +408,29 @@ type FruitTarget = {
 	clickDetector: ClickDetector
 }
 
+type SpecialEntry = {
+	id: string,
+	rarity: number,
+	name: string,
+	color: Color3?
+}
+
+type CapsuleEntry = {
+	id: string,
+	rarity: number,
+	name: string,
+	color: Color3?
+}
+
+type AuraEntry = {
+	id: string,
+	rarity: number,
+	chance: number,
+	name: string,
+	color: Color3?,
+	isBody: boolean
+}
+
 type InfoLabelSetter = (text: string) -> ()
 type ValueControl<T> = { Value: T }
 
@@ -304,6 +446,9 @@ local SetQuestInfo: InfoLabelSetter?
 local SetClassInfo: InfoLabelSetter?
 local SetCrateInfo: InfoLabelSetter?
 local SetFruitInfo: InfoLabelSetter?
+local SetSpecialInfo: InfoLabelSetter?
+local SetCapsuleInfo: InfoLabelSetter?
+local SetAuraInfo: InfoLabelSetter?
 
 local ShowWatermark: ValueControl<boolean>
 local WatermarkInfo: ValueControl<WatermarkSelection>
@@ -1693,6 +1838,324 @@ local function SyncFruitUI(): ()
 	SyncCurrencyUI("Chikara")
 end
 
+local specialDictCache: { [string]: any } = {}
+local purchasedChampionSlots = 0
+
+local function GetSpecialCategory(label: string?): { label: string, key: string, update: string }?
+	if type(label) ~= "string" then return nil end
+
+	for _, entry in SPECIAL_CATEGORIES do
+		if entry.label == label then
+			return entry
+		end
+	end
+
+	return nil
+end
+
+local function GetSpecialLabels(): { string }
+	local labels: { string } = {}
+	for _, entry in SPECIAL_CATEGORIES do
+		table.insert(labels, entry.label)
+	end
+	return labels
+end
+
+local function GetSpecialDict(key: string): any
+	if not specialDictCache[key] then
+		specialDictCache[key] = require(SpecialsFolder:WaitForChild(key))
+	end
+	return specialDictCache[key]
+end
+
+local function GetSpecialName(key: string, gameName: string): string
+	local overrides = SPECIAL_NAMES[key]
+	if overrides and overrides[gameName] then
+		return overrides[gameName]
+	end
+	return gameName
+end
+
+local function GetSpecialItem(dict: any, id: string): any
+	local items = dict and dict.Items
+	if type(items) ~= "table" then return nil end
+	return items[id] or items[tonumber(id)]
+end
+
+local function GetSpecialEntries(key: string): { SpecialEntry }
+	local dict = GetSpecialDict(key)
+	local items = dict and dict.Items
+	local entries: { SpecialEntry } = {}
+	if type(items) ~= "table" then return entries end
+
+	for id, item in items do
+		if type(item) == "table" and type(item.Name) == "string" and not item.ShopOnly then
+			table.insert(entries, {
+				id = tostring(id),
+				rarity = tonumber(item.Rarity) or 0,
+				name = GetSpecialName(key, item.Name),
+				color = item.RarityColor
+			})
+		end
+	end
+
+	table.sort(entries, function(a: SpecialEntry, b: SpecialEntry): boolean
+		if a.rarity ~= b.rarity then return a.rarity > b.rarity end
+		return (tonumber(a.id) or math.huge) < (tonumber(b.id) or math.huge)
+	end)
+
+	return entries
+end
+
+local function GetSpecialTargetNames(label: string?): { string }
+	local category = GetSpecialCategory(label)
+	if not category then return {} end
+
+	local names: { string } = {}
+	for _, entry in GetSpecialEntries(category.key) do
+		table.insert(names, entry.name)
+	end
+	return names
+end
+
+local function GetSpecialRollCost(key: string): number
+	local data = PlayerDataClient.Data
+	if key == "Quirk" and type(data) == "table" and data.FirstQuirk == true then
+		return 0
+	end
+	return SPECIAL_COST
+end
+
+local function SyncSpecialUI(updateMethod: string): ()
+	local updater = SpecialsClient[updateMethod]
+	if type(updater) == "function" then
+		pcall(updater)
+	end
+	SyncCurrencyUI("Chikara")
+end
+
+local function GetCapsuleBoardId(label: string?): number?
+	if type(label) ~= "string" then return nil end
+
+	for _, board in CAPSULE_BOARDS do
+		if board.label == label then
+			return board.id
+		end
+	end
+
+	return nil
+end
+
+local function GetCapsuleLabels(): { string }
+	local labels: { string } = {}
+	for _, board in CAPSULE_BOARDS do
+		table.insert(labels, board.label)
+	end
+	return labels
+end
+
+local function GetCapsuleEntries(boardId: number?): { CapsuleEntry }
+	local entries: { CapsuleEntry } = {}
+	if not boardId then return entries end
+
+	local pool = Champions["Items" .. tostring(boardId)]
+	if type(pool) ~= "table" then return entries end
+
+	for id, item in pool do
+		local idStr = tostring(id)
+		local fullItem = Champions.Items and Champions.Items[idStr] :: Champion?
+		local name = GetChampionName(idStr, fullItem)
+		if name then
+			table.insert(entries, {
+				id = idStr,
+				rarity = tonumber(type(item) == "table" and item.Rarity) or 0,
+				name = name,
+				color = fullItem and fullItem.RarityColor
+			})
+		end
+	end
+
+	table.sort(entries, function(a: CapsuleEntry, b: CapsuleEntry): boolean
+		if a.rarity ~= b.rarity then return a.rarity > b.rarity end
+		return (tonumber(a.id) or math.huge) < (tonumber(b.id) or math.huge)
+	end)
+
+	return entries
+end
+
+local function GetCapsuleTargetNames(label: string?): { string }
+	local names: { string } = {}
+	for _, entry in GetCapsuleEntries(GetCapsuleBoardId(label)) do
+		table.insert(names, entry.name)
+	end
+	return names
+end
+
+local function GetChampionCapacity(): number
+	local passSlots = if Marketplace.playerOwnsGamepass(Players.LocalPlayer, "eightChampionSlots")
+		then 8
+		else 0
+	return 4
+		+ purchasedChampionSlots
+		+ passSlots
+		+ ChikaraChampionSlots.Count(PlayerDataClient.Data)
+end
+
+local function SyncCapsuleUI(amount: number, rolledId: string?, autoSold: boolean): ()
+	if amount == 1 and rolledId and not autoSold then
+		local data = PlayerDataClient.Data
+		local count = if type(data) == "table" and type(data.Champions) == "table"
+			then #data.Champions
+			else 0
+		pcall(ChampionsClient.AddCell, rolledId, count)
+	elseif amount == 10 then
+		pcall(ChampionsClient.Refresh)
+	end
+
+	SyncCurrencyUI("Chikara")
+	SyncCurrencyUI("SpiritShards")
+end
+
+local function GetAuraChest(label: string?): { label: string, key: string, isBody: boolean }?
+	if type(label) ~= "string" then return nil end
+
+	for _, chest in AURA_CHESTS do
+		if chest.label == label then
+			return chest
+		end
+	end
+
+	return nil
+end
+
+local function GetAuraChestLabels(): { string }
+	local labels: { string } = {}
+	for _, chest in AURA_CHESTS do
+		table.insert(labels, chest.label)
+	end
+	return labels
+end
+
+local function GetAuraChestPrice(key: string): number
+	local auraProducts = ProductsPasses and ProductsPasses.Aura
+	local entry = type(auraProducts) == "table" and auraProducts[key]
+	if type(entry) == "table" and type(entry.Price) == "number" then
+		return entry.Price
+	end
+	return 5000
+end
+
+local function GetAuraEntries(chestKey: string): { AuraEntry }
+	local entries: { AuraEntry } = {}
+	local pool = Auras[chestKey]
+	local total = tonumber(Auras["Total" .. chestKey]) or 0
+	if type(pool) ~= "table" or total <= 0 then
+		return entries
+	end
+
+	for _, raw in pool do
+		if type(raw) ~= "table" or raw.Id == nil then continue end
+		local idStr = tostring(raw.Id)
+		local auraData = Auras.Aura and Auras.Aura[idStr]
+		if type(auraData) ~= "table" or type(auraData.Name) ~= "string" then
+			continue
+		end
+
+		local rarity = tonumber(raw.Rarity) or 0
+		table.insert(entries, {
+			id = idStr,
+			rarity = rarity,
+			chance = math.floor((rarity / total) * 10000) / 100,
+			name = auraData.Name,
+			color = auraData.Color,
+			isBody = auraData.BodyAura == true
+		})
+	end
+
+	table.sort(entries, function(a: AuraEntry, b: AuraEntry): boolean
+		if a.rarity ~= b.rarity then return a.rarity > b.rarity end
+		return (tonumber(a.id) or math.huge) < (tonumber(b.id) or math.huge)
+	end)
+
+	return entries
+end
+
+local function GetAuraTargetNames(label: string?): { string }
+	local chest = GetAuraChest(label)
+	if not chest then return {} end
+
+	local names: { string } = {}
+	for _, entry in GetAuraEntries(chest.key) do
+		table.insert(names, entry.name)
+	end
+	return names
+end
+
+local function IsAuraOwned(auraId: string): boolean
+	local data = PlayerDataClient.Data
+	local owned = type(data) == "table" and data.Aura
+	if type(owned) ~= "table" then return false end
+
+	for _, value in owned do
+		if tostring(value) == auraId then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function GetMissingAuraTargets(
+	chestKey: string,
+	selected: { [string]: boolean }?
+): { [string]: boolean }
+	local entries = GetAuraEntries(chestKey)
+	local missing: { [string]: boolean } = {}
+	local hasSelection = false
+
+	if type(selected) == "table" then
+		for _, entry in entries do
+			if selected[entry.name] then
+				hasSelection = true
+				if not IsAuraOwned(entry.id) then
+					missing[entry.id] = true
+				end
+			end
+		end
+	end
+
+	if not hasSelection then
+		for _, entry in entries do
+			if not IsAuraOwned(entry.id) then
+				missing[entry.id] = true
+			end
+		end
+	end
+
+	return missing
+end
+
+local function SyncAuraUI(auraId: string?): ()
+	SyncCurrencyUI("Chikara")
+	if not auraId then return end
+
+	local data = PlayerDataClient.Data
+	if type(data) == "table" and type(data.Aura) == "table" and not IsAuraOwned(auraId) then
+		table.insert(data.Aura, auraId)
+	end
+
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local main = playerGui and playerGui:FindFirstChild("Main")
+	local category = main and main:FindFirstChild("Category")
+	local frames = category and category:FindFirstChild("Frames")
+	local auraFrame = frames and frames:FindFirstChild("Aura")
+	local container = auraFrame and auraFrame:FindFirstChild("Container")
+	local list = container and container:FindFirstChild("List")
+	if not (list and list:FindFirstChild(auraId)) then
+		pcall(AuraHandler.new, auraId)
+	end
+end
+
 
 local function UpdateTrainingInfo(): ()
 	if not SetTrainingInfo then return end
@@ -2141,6 +2604,151 @@ local function UpdateFruitInfo(): ()
 		equippedItem and equippedItem.RarityColor
 	)
 	SetFruitInfo(worldLine .. "\n" .. equippedLine)
+end
+
+local function UpdateSpecialInfo(): ()
+	if not SetSpecialInfo then return end
+
+	local category = GetSpecialCategory(
+		Options.SelectedSpecialType and Options.SelectedSpecialType.Value
+	)
+	if not category then
+		SetSpecialInfo(FormatInfoLine("Equipped", nil))
+		return
+	end
+
+	local data = PlayerDataClient.Data
+	local equippedId = if type(data) == "table" then tostring(data[category.key] or "0") else "0"
+	local equippedItem = if equippedId ~= "0"
+		then GetSpecialItem(GetSpecialDict(category.key), equippedId)
+		else nil
+	local equippedName = if type(equippedItem) == "table" and type(equippedItem.Name) == "string"
+		then GetSpecialName(category.key, equippedItem.Name)
+		else nil
+	local equippedLine = FormatInfoLine(
+		"Equipped",
+		equippedName,
+		if type(equippedItem) == "table" then equippedItem.RarityColor else nil
+	)
+
+	local cost = GetSpecialRollCost(category.key)
+	local chikara = if type(data) == "table" then tonumber(data.Chikara) or 0 else 0
+	local costHtml = if cost == 0
+		then string.format('<font color="%s">FREE</font>', COLOR_SUCCESS)
+		else string.format(
+			'<font color="%s">%s Chikara</font>',
+			if chikara >= cost then COLOR_CHIKARA else COLOR_MUTED,
+			EscapeRichText(ShortNumber.abr(cost))
+		)
+	SetSpecialInfo(equippedLine .. "\n" .. FormatRichLine("Cost", costHtml))
+end
+
+local function UpdateCapsuleInfo(): ()
+	if not SetCapsuleInfo then return end
+
+	local boardId = GetCapsuleBoardId(Options.SelectedCapsule and Options.SelectedCapsule.Value)
+	local currencyInfo = boardId and Champions.Currency and Champions.Currency[boardId]
+	if not currencyInfo then
+		SetCapsuleInfo(FormatInfoLine("Cost", nil))
+		return
+	end
+
+	local currencyKey = tostring(currencyInfo[1] or "Chikara")
+	local currencyLabel = tostring(currencyInfo[3] or currencyKey)
+	local amount = if Options.CapsuleAmount and Options.CapsuleAmount.Value == "10" then 10 else 1
+	local totalCost = (tonumber(currencyInfo[2]) or 0) * amount
+	local data = PlayerDataClient.Data
+	local balance = if type(data) == "table" then tonumber(data[currencyKey]) or 0 else 0
+	local currencyColor = if currencyKey == "SpiritShards" then COLOR_SPIRIT else COLOR_CHIKARA
+	local costHtml = string.format(
+		'<font color="%s">%s %s</font>',
+		if balance >= totalCost then currencyColor else COLOR_MUTED,
+		EscapeRichText(ShortNumber.abr(totalCost)),
+		EscapeRichText(currencyLabel)
+	)
+
+	local usedSlots = if type(data) == "table" and type(data.Champions) == "table"
+		then #data.Champions
+		else 0
+	local maxSlots = GetChampionCapacity()
+	local slotsHtml = string.format(
+		'<font color="%s">%d / %d</font>',
+		if usedSlots >= maxSlots then COLOR_DANGER else COLOR_VALUE,
+		usedSlots,
+		maxSlots
+	)
+
+	SetCapsuleInfo(
+		FormatRichLine("Cost", costHtml) .. "\n" .. FormatRichLine("Slots", slotsHtml)
+	)
+end
+
+local function UpdateAuraInfo(): ()
+	if not SetAuraInfo then return end
+
+	local chest = GetAuraChest(Options.SelectedAuraChest and Options.SelectedAuraChest.Value)
+	if not chest then
+		SetAuraInfo(FormatInfoLine("Chest", nil))
+		return
+	end
+
+	local entries = GetAuraEntries(chest.key)
+	local ownedCount = 0
+	for _, entry in entries do
+		if IsAuraOwned(entry.id) then
+			ownedCount += 1
+		end
+	end
+
+	local price = GetAuraChestPrice(chest.key)
+	local data = PlayerDataClient.Data
+	local chikara = if type(data) == "table" then tonumber(data.Chikara) or 0 else 0
+	local lines = {
+		FormatRichLine(
+			"Type",
+			string.format(
+				'<font color="%s">%s</font>',
+				COLOR_VALUE,
+				if chest.isBody then "Body Aura" else "Sword Aura"
+			)
+		),
+		FormatRichLine(
+			"Owned",
+			string.format(
+				'<font color="%s">%d/%d</font>',
+				if ownedCount >= #entries and #entries > 0 then COLOR_SUCCESS else COLOR_VALUE,
+				ownedCount,
+				#entries
+			)
+		),
+		FormatRichLine(
+			"Cost",
+			string.format(
+				'<font color="%s">%s Chikara</font>',
+				if chikara >= price then COLOR_CHIKARA else COLOR_MUTED,
+				EscapeRichText(ShortNumber.abr(price))
+			)
+		)
+	}
+
+	for _, entry in entries do
+		local owned = IsAuraOwned(entry.id)
+		local nameHex = FormatColor(entry.color)
+		local valueHtml = if owned
+			then string.format('<font color="%s">Owned</font>', COLOR_SUCCESS)
+			else string.format('<font color="%s">%.2f%%</font>', COLOR_SECONDARY, entry.chance)
+		table.insert(
+			lines,
+			string.format(
+				'<font color="%s">%s:</font> %s',
+				nameHex,
+				EscapeRichText(entry.name),
+				valueHtml
+			)
+		)
+	end
+
+	SetAuraInfo(table.concat(lines, "\n"))
 end
 
 
@@ -2976,6 +3584,293 @@ local function SyncCollectibleWorker(): ()
 end
 
 
+local ShopRunner = Library.Maid.new()
+local shopSession = 0
+local nextShopInvoke = 0
+
+local function BuildTargetIdSet(
+	entries: { SpecialEntry } | { CapsuleEntry },
+	selected: { [string]: boolean }?
+): { [string]: boolean }
+	local targetIds: { [string]: boolean } = {}
+	if type(selected) ~= "table" then return targetIds end
+
+	for _, entry in entries do
+		if selected[entry.name] then
+			targetIds[entry.id] = true
+		end
+	end
+
+	return targetIds
+end
+
+local function InvokeShopGacha(
+	mySession: number,
+	toggle: ValueControl<boolean>?,
+	action: string,
+	arg: any
+): (boolean, any, any)
+	while
+		not Library.Unloaded
+		and shopSession == mySession
+		and toggle ~= nil
+		and toggle.Value
+		and os.clock() < nextShopInvoke
+	do
+		task.wait(0.05)
+	end
+
+	if Library.Unloaded or shopSession ~= mySession or not toggle or not toggle.Value then
+		return false, nil, nil
+	end
+
+	local ok, result, _, extra = pcall(GeneralFunction.InvokeServer, GeneralFunction, action, arg)
+	nextShopInvoke = os.clock() + SHOP_COOLDOWN
+	if not ok then
+		return false, nil, nil
+	end
+	return true, result, extra
+end
+
+local function StepSpecialRoll(mySession: number): boolean
+	local category = GetSpecialCategory(
+		Options.SelectedSpecialType and Options.SelectedSpecialType.Value
+	)
+	local toggle = Toggles.AutoRollSpecial
+	if not category or not toggle then
+		if toggle and toggle.Value then
+			Elevate()
+			toggle:SetValue(false)
+		end
+		return false
+	end
+
+	local targetIds = BuildTargetIdSet(
+		GetSpecialEntries(category.key),
+		Options.SelectedSpecialTargets and Options.SelectedSpecialTargets.Value
+	)
+	local data = PlayerDataClient.Data
+	local equippedId = if type(data) == "table" then tostring(data[category.key] or "0") else "0"
+	if not next(targetIds) or targetIds[equippedId] then
+		Elevate()
+		toggle:SetValue(false)
+		UpdateSpecialInfo()
+		return false
+	end
+
+	local cost = GetSpecialRollCost(category.key)
+	if (if type(data) == "table" then tonumber(data.Chikara) or 0 else 0) < cost then
+		Elevate()
+		toggle:SetValue(false)
+		UpdateSpecialInfo()
+		return false
+	end
+
+	local ok, result = InvokeShopGacha(mySession, toggle, "SOb", category.key)
+	if Library.Unloaded or shopSession ~= mySession then return false end
+	if not ok or result == nil or result == false then return true end
+	if result == "A" then
+		Elevate()
+		toggle:SetValue(false)
+		UpdateSpecialInfo()
+		return false
+	end
+
+	local rolledId = tostring(if type(result) == "table" then result[1] else result)
+	if category.key == "Quirk" and type(data) == "table" then
+		data.FirstQuirk = false
+	end
+
+	SyncSpecialUI(category.update)
+	if targetIds[rolledId] and toggle.Value then
+		Elevate()
+		toggle:SetValue(false)
+	end
+	UpdateSpecialInfo()
+	return true
+end
+
+local function StepCapsuleOpen(mySession: number): boolean
+	local boardId = GetCapsuleBoardId(Options.SelectedCapsule and Options.SelectedCapsule.Value)
+	local currencyInfo = boardId and Champions.Currency and Champions.Currency[boardId]
+	local toggle = Toggles.AutoOpenCapsule
+	if not boardId or not currencyInfo or not toggle then
+		if toggle and toggle.Value then
+			Elevate()
+			toggle:SetValue(false)
+		end
+		return false
+	end
+
+	local amount = if Options.CapsuleAmount and Options.CapsuleAmount.Value == "10" then 10 else 1
+	local currencyKey = tostring(currencyInfo[1] or "Chikara")
+	local totalCost = (tonumber(currencyInfo[2]) or 0) * amount
+	local data = PlayerDataClient.Data
+	local balance = if type(data) == "table" then tonumber(data[currencyKey]) or 0 else 0
+	local usedSlots = if type(data) == "table" and type(data.Champions) == "table"
+		then #data.Champions
+		else 0
+
+	if balance < totalCost or usedSlots >= GetChampionCapacity() then
+		Elevate()
+		toggle:SetValue(false)
+		UpdateCapsuleInfo()
+		return false
+	end
+
+	local action = if amount == 10 then "ChObMany" else "ChOb"
+	local ok, result, extra = InvokeShopGacha(mySession, toggle, action, boardId)
+	if Library.Unloaded or shopSession ~= mySession then return false end
+	if not ok or result == nil then return true end
+	if result == "A" or result == "B" then
+		Elevate()
+		toggle:SetValue(false)
+		UpdateCapsuleInfo()
+		return false
+	end
+
+	local targetIds = BuildTargetIdSet(
+		GetCapsuleEntries(boardId),
+		Options.SelectedCapsuleTargets and Options.SelectedCapsuleTargets.Value
+	)
+	local shouldStop = false
+
+	if type(result) == "table" and amount == 1 then
+		local rolledId = tostring(result[1])
+		SyncCapsuleUI(1, rolledId, type(extra) == "number")
+		shouldStop = targetIds[rolledId] == true
+	elseif type(result) == "table" and type(result.results) == "table" then
+		for _, entry in result.results do
+			if type(entry) == "table" and targetIds[tostring(entry[1])] then
+				shouldStop = true
+				break
+			end
+		end
+		SyncCapsuleUI(10, nil, false)
+		if result.full == true then
+			shouldStop = true
+		end
+	end
+
+	if shouldStop and toggle.Value then
+		Elevate()
+		toggle:SetValue(false)
+	end
+	UpdateCapsuleInfo()
+	return true
+end
+
+local function SyncShopWorker(): ()
+	local rollOn = Toggles.AutoRollSpecial ~= nil and Toggles.AutoRollSpecial.Value
+	local capsuleOn = Toggles.AutoOpenCapsule ~= nil and Toggles.AutoOpenCapsule.Value
+	if not rollOn and not capsuleOn then
+		shopSession += 1
+		ShopRunner:DoCleaning()
+		return
+	end
+
+	if ShopRunner.Loop ~= nil then return end
+
+	shopSession += 1
+	local mySession = shopSession
+
+	ShopRunner.Loop = Library:Loop(0.1, function()
+		if Library.Unloaded or shopSession ~= mySession then return end
+
+		if Toggles.AutoRollSpecial and Toggles.AutoRollSpecial.Value then
+			StepSpecialRoll(mySession)
+		end
+		if Library.Unloaded or shopSession ~= mySession then return end
+
+		if Toggles.AutoOpenCapsule and Toggles.AutoOpenCapsule.Value then
+			StepCapsuleOpen(mySession)
+		end
+	end)
+end
+
+
+local AuraRunner = Library.Maid.new()
+local auraSession = 0
+local nextAuraInvoke = 0
+
+local function AutoOpenAura(isEnabled: boolean): ()
+	AuraRunner:DoCleaning()
+	auraSession += 1
+	if not isEnabled then return end
+
+	local mySession = auraSession
+	local function IsActive(): boolean
+		return not Library.Unloaded and auraSession == mySession
+	end
+
+	AuraRunner.Loop = Library:Loop(0.1, function()
+		if not IsActive() then return end
+
+		local toggle = Toggles.AutoOpenAura
+		local chest = GetAuraChest(Options.SelectedAuraChest and Options.SelectedAuraChest.Value)
+		if not chest or not toggle or not toggle.Value then
+			if toggle and toggle.Value then
+				Elevate()
+				toggle:SetValue(false)
+			end
+			return
+		end
+
+		local missing = GetMissingAuraTargets(
+			chest.key,
+			Options.SelectedAuraTargets and Options.SelectedAuraTargets.Value
+		)
+		local price = GetAuraChestPrice(chest.key)
+		local data = PlayerDataClient.Data
+		local chikara = if type(data) == "table" then tonumber(data.Chikara) or 0 else 0
+		if not next(missing) or chikara < price then
+			Elevate()
+			toggle:SetValue(false)
+			UpdateAuraInfo()
+			return
+		end
+
+		while IsActive() and toggle.Value and os.clock() < nextAuraInvoke do
+			task.wait(0.05)
+		end
+		if not IsActive() or not toggle.Value then return end
+
+		local ok, errCode, auraId, alreadyOwned = pcall(
+			GeneralFunction.InvokeServer,
+			GeneralFunction,
+			"OpenAura",
+			chest.key
+		)
+		nextAuraInvoke = os.clock() + AURA_COOLDOWN
+		if not IsActive() or not ok then return end
+
+		if errCode then
+			Elevate()
+			toggle:SetValue(false)
+			SyncAuraUI(nil)
+			UpdateAuraInfo()
+			return
+		end
+
+		if not alreadyOwned and auraId ~= nil then
+			SyncAuraUI(tostring(auraId))
+		else
+			SyncAuraUI(nil)
+		end
+
+		UpdateAuraInfo()
+		local remaining = GetMissingAuraTargets(
+			chest.key,
+			Options.SelectedAuraTargets and Options.SelectedAuraTargets.Value
+		)
+		if not next(remaining) and toggle.Value then
+			Elevate()
+			toggle:SetValue(false)
+		end
+	end)
+end
+
+
 local function UpdateWatermark(): ()
 	if not ShowWatermark.Value then
 		Library:SetWatermarkVisibility(false)
@@ -3010,6 +3905,7 @@ local Window = Library:CreateWindow({
 
 local Tabs = {
 	Main = Window:AddTab("Main"),
+	Shop = Window:AddTab("Shop"),
 	Settings = Window:AddTab("Settings")
 }
 
@@ -3129,6 +4025,109 @@ do
 end
 
 
+do
+	local Specials = Tabs.Shop:AddLeftGroupbox("SPECIALS")
+
+	Specials:AddDropdown("SelectedSpecialType", {
+		Values = GetSpecialLabels(),
+		Default = "Stands",
+		Callback = function(value)
+			if Options.SelectedSpecialTargets then
+				Options.SelectedSpecialTargets:SetValues(GetSpecialTargetNames(value))
+			end
+			UpdateSpecialInfo()
+		end
+	})
+
+	Specials:AddDropdown("SelectedSpecialTargets", {
+		Values = GetSpecialTargetNames("Stands"),
+		AllowNull = true,
+		Multi = true,
+		Searchable = true,
+		Callback = UpdateSpecialInfo
+	})
+
+	Specials:AddToggle("AutoRollSpecial", {
+		Text = "Auto Roll",
+		Callback = SyncShopWorker
+	})
+
+	Specials:AddBlank(3)
+	SetSpecialInfo = CreateInfoLabel(Specials)
+end
+
+
+do
+	local Capsules = Tabs.Shop:AddRightGroupbox("CHAMPION CAPSULES")
+
+	Capsules:AddDropdown("SelectedCapsule", {
+		Values = GetCapsuleLabels(),
+		Default = "Chikara (5K)",
+		Callback = function(value)
+			if Options.SelectedCapsuleTargets then
+				Options.SelectedCapsuleTargets:SetValues(GetCapsuleTargetNames(value))
+			end
+			UpdateCapsuleInfo()
+		end
+	})
+
+	Capsules:AddSegmented("CapsuleAmount", {
+		Values = { "1", "10" },
+		Default = "1",
+		Text = "Amount",
+		Callback = UpdateCapsuleInfo
+	})
+
+	Capsules:AddDropdown("SelectedCapsuleTargets", {
+		Values = GetCapsuleTargetNames("Chikara (5K)"),
+		AllowNull = true,
+		Multi = true,
+		Searchable = true,
+		Callback = UpdateCapsuleInfo
+	})
+
+	Capsules:AddToggle("AutoOpenCapsule", {
+		Text = "Auto Open",
+		Callback = SyncShopWorker
+	})
+
+	Capsules:AddBlank(3)
+	SetCapsuleInfo = CreateInfoLabel(Capsules)
+end
+
+
+do
+	local AuraChests = Tabs.Shop:AddLeftGroupbox("AURA CHESTS")
+
+	AuraChests:AddDropdown("SelectedAuraChest", {
+		Values = GetAuraChestLabels(),
+		Default = "Christmas (Sword)",
+		Callback = function(value)
+			if Options.SelectedAuraTargets then
+				Options.SelectedAuraTargets:SetValues(GetAuraTargetNames(value))
+			end
+			UpdateAuraInfo()
+		end
+	})
+
+	AuraChests:AddDropdown("SelectedAuraTargets", {
+		Values = GetAuraTargetNames("Christmas (Sword)"),
+		AllowNull = true,
+		Multi = true,
+		Searchable = true,
+		Callback = UpdateAuraInfo
+	})
+
+	AuraChests:AddToggle("AutoOpenAura", {
+		Text = "Auto Open",
+		Callback = AutoOpenAura
+	})
+
+	AuraChests:AddBlank(3)
+	SetAuraInfo = CreateInfoLabel(AuraChests)
+end
+
+
 ThemeManager:SetLibrary(Library)
 ThemeManager:SetFolder("Orchard")
 ThemeManager:ApplyToTab(Tabs.Settings)
@@ -3181,6 +4180,31 @@ end
 SaveManager:SetFolder("Orchard")
 SaveManager:SetLibrary(Library)
 SaveManager:IgnoreThemeSettings()
+do
+	local baseImport = SaveManager.Import
+	function SaveManager:Import(json)
+		if type(json) == "string" then
+			local ok, decoded = pcall(HttpService.JSONDecode, HttpService, json)
+			if ok and type(decoded) == "table" and type(decoded.objects) == "table" then
+				Elevate()
+				for _, option in decoded.objects do
+					if
+						type(option) == "table"
+						and (
+							option.idx == "SelectedSpecialType"
+							or option.idx == "SelectedCapsule"
+							or option.idx == "SelectedAuraChest"
+						)
+						and Options[option.idx]
+					then
+						Options[option.idx]:SetValue(option.value)
+					end
+				end
+			end
+		end
+		return baseImport(self, json)
+	end
+end
 SaveManager:BuildConfigSection(Tabs.Settings)
 for _, tab in Tabs do
 	StyleGroupboxTitles(tab)
@@ -3268,6 +4292,14 @@ Library:Spawn(function()
 	end
 end)
 
+Library:Spawn(function()
+	local ok, fetched = pcall(GeneralFunction.InvokeServer, GeneralFunction, "GetSlotNumber")
+	if not Library.Unloaded and ok and type(fetched) == "number" then
+		purchasedChampionSlots = fetched
+		UpdateCapsuleInfo()
+	end
+end)
+
 Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, payload: any)
 	if eventName == "UpdateAllWeeklyQuests" then
 		if type(payload) == "table" and type(payload.Quests) == "table" then
@@ -3349,10 +4381,22 @@ Maid:GiveTask(GeneralEvent.OnClientEvent:Connect(function(eventName: string, pay
 		end
 		if payload.Chikara ~= nil then
 			UpdateCrateInfo()
+			UpdateSpecialInfo()
+			UpdateCapsuleInfo()
+			UpdateAuraInfo()
 		end
 		if payload.Fruit ~= nil then
 			UpdateFruitInfo()
 		end
+		if payload.SpiritShards ~= nil then
+			UpdateCapsuleInfo()
+		end
+		if payload.Aura ~= nil then
+			UpdateAuraInfo()
+		end
+	elseif eventName == "ProductBought" and type(payload) == "number" then
+		purchasedChampionSlots = payload
+		UpdateCapsuleInfo()
 	elseif
 		eventName == "Notify"
 		and payload == "You are collecting Chikara shards too quickly."
@@ -3419,6 +4463,9 @@ Library:Loop(0.4, function()
 	UpdateClassInfo()
 	UpdateCrateInfo()
 	UpdateFruitInfo()
+	UpdateSpecialInfo()
+	UpdateCapsuleInfo()
+	UpdateAuraInfo()
 end)
 
 Library:Loop(1.5, function()
@@ -3433,4 +4480,7 @@ UpdateQuestInfo()
 UpdateClassInfo()
 UpdateCrateInfo()
 UpdateFruitInfo()
+UpdateSpecialInfo()
+UpdateCapsuleInfo()
+UpdateAuraInfo()
 UpdateWatermark()

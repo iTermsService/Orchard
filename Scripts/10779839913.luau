@@ -91,11 +91,12 @@ local SPECIAL_MASTERS: { [string]: { key: string, id: string } } = {
 local EXCLUSIVE_WORKERS = { "TrainStat", "AutoQuest", "AutoDaily", "AutoWeekly" }
 
 local COLOR_HEADER = "#94A3B8"
-local COLOR_LABEL = "#7D8590"
-local COLOR_VALUE = "#E2E8F0"
-local COLOR_MUTED = "#5A636E"
+local COLOR_LABEL = "#8B949E"
+local COLOR_VALUE = "#F1F5F9"
+local COLOR_MUTED = "#64748B"
 local COLOR_SUCCESS = "#6BCB77"
-local COLOR_ACTION = "#79C0FF"
+local COLOR_ACTIVE = "#60A5FA"
+local COLOR_AVAILABLE = "#FBBF24"
 
 local CHAMPION_NAMES: { [string]: string } = {
 	["1"] = "Levi",
@@ -212,7 +213,6 @@ type QuestStage = {
 type NPCQuest = {
 	npc: string,
 	status: string,
-	objectiveText: string,
 	stageNum: number,
 	totalStages: number,
 	stageData: QuestStage?,
@@ -732,112 +732,6 @@ local function UpgradeStat(stat: string): boolean
 	return true
 end
 
-local origin: CFrame? = nil
-
-local function CaptureOrigin(maid, root: BasePart): ()
-	if origin then return end
-	origin = root.CFrame
-
-	maid.Origin = function()
-		-- Clear constraints before restoring CFrame (Maid cleanup order is arbitrary).
-		maid.AnchorPos = nil
-		maid.AnchorOri = nil
-
-		local target = origin
-		origin = nil
-		if not target then return end
-
-		local character = Players.LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
-		if humanoid and humanoid.Health > 0 and currentRoot and currentRoot:IsA("BasePart") then
-			RequestStream(target.Position, true)
-			MoveRoot(currentRoot, humanoid, target)
-		end
-	end
-end
-
-local function RestoreOrigin(maid): ()
-	maid.Sword = nil
-	maid.Origin = nil
-end
-
-local function LeaveZone(maid, root: BasePart, humanoid: Humanoid): ()
-	local wasAnchored = maid.AnchorPos ~= nil or maid.AnchorOri ~= nil
-	maid.AnchorPos = nil
-	maid.AnchorOri = nil
-
-	if IsInDurabilityZone(root.Position) or (wasAnchored and origin ~= nil) then
-		CaptureOrigin(maid, root)
-		local safe = GetSafeCFrame(origin)
-		if safe then
-			RequestStream(safe.Position, true)
-			MoveRoot(root, humanoid, safe)
-		end
-	end
-end
-
-local function StepTraining(
-	maid,
-	root: BasePart,
-	humanoid: Humanoid,
-	stat: string,
-	allowZone: boolean,
-	dualSword: boolean
-): ()
-	if stat == "Sword" then
-		LeaveZone(maid, root, humanoid)
-		SetSword(maid, true)
-		EnsureChampion("Sword", false)
-		TrainStat("Sword")
-		return
-	end
-
-	if stat == "Durability" then
-		local zone = if allowZone then TrainingGuideController.BestZones().Durability else nil
-		if zone and zone.locked then
-			zone = nil
-		end
-
-		if zone then
-			CaptureOrigin(maid, root)
-			if not AnchorAt(maid, root, humanoid, zone.position) then return end
-
-			if dualSword then
-				SetSword(maid, true)
-				EnsureChampion("Durability", true)
-				TrainStat("Sword")
-			else
-				SetSword(maid, false)
-				EnsureChampion("Durability", false)
-			end
-			return
-		end
-
-		LeaveZone(maid, root, humanoid)
-		SetSword(maid, false)
-		EnsureChampion("Durability", false)
-		TrainStat("Durability")
-		return
-	end
-
-	SetSword(maid, false)
-	local zone = if allowZone then TrainingGuideController.BestZones()[stat] else nil
-	if zone and zone.locked then
-		zone = nil
-	end
-
-	if zone then
-		CaptureOrigin(maid, root)
-		if not AnchorAt(maid, root, humanoid, zone.position) then return end
-	else
-		LeaveZone(maid, root, humanoid)
-	end
-
-	EnsureChampion(stat, false)
-	TrainStat(stat)
-end
-
 local dailyQuests: { [string]: TimedQuest } = {}
 local weeklyQuests: WeeklyState = { Ends = 0, Quests = {} }
 local npcProgress: { [string]: NPCProgress } = {}
@@ -1206,6 +1100,241 @@ local function CountStages(npcTable: { [any]: any }): number
 	return count
 end
 
+local function GetNPCQuests(): { NPCQuest }
+	local items: { NPCQuest } = {}
+	local data = PlayerDataClient.Data
+	local savedQuests = data and data.Quests
+	if type(savedQuests) ~= "table" then
+		return items
+	end
+
+	for _, npcName in GetQuestNPCs() do
+		local npcTable = Quests.Quests[npcName]
+		if type(npcTable) ~= "table" then continue end
+
+		local totalStages = CountStages(npcTable)
+		local rawSaved = savedQuests[npcName]
+		local snapshot = npcProgress[npcName]
+		local status = "Locked"
+		local stageNum = 0
+		local stageData: QuestStage? = nil
+		local progress: { number }? = nil
+		local readyToTurnIn = false
+		local canComplete = false
+
+		if type(rawSaved) == "table" or snapshot then
+			local rawStage = if type(rawSaved) == "table" then tonumber(rawSaved[1]) or 1 else 1
+			if snapshot and snapshot.Stage >= rawStage then
+				stageNum = snapshot.Stage
+				progress = snapshot.Progress
+				readyToTurnIn = snapshot.Finished
+					or (type(rawSaved) == "table" and rawStage == snapshot.Stage
+						and rawSaved[3] == true)
+			elseif type(rawSaved) == "table" then
+				stageNum = rawStage
+				progress = if type(rawSaved[2]) == "table" then rawSaved[2] else nil
+				readyToTurnIn = rawSaved[3] == true
+			end
+
+			if stageNum > totalStages then
+				status = "Completed"
+			else
+				status = "Active"
+				stageData = npcTable[tostring(stageNum)] :: QuestStage?
+				canComplete = readyToTurnIn
+					or (stageData ~= nil
+						and IsTrainableQuest(stageData.Type, stageData.Details
+							and stageData.Details.Stats))
+			end
+		else
+			local reqLocked = false
+			local req = npcTable.Requirements
+			if type(req) == "table" and type(req.FinishQuest) == "table" then
+				local reqNPC = req.FinishQuest[1]
+				local reqStage = tonumber(req.FinishQuest[2]) or 0
+				local reqSaved = savedQuests[reqNPC]
+				if type(reqSaved) ~= "table" or (tonumber(reqSaved[1]) or 1) <= reqStage then
+					reqLocked = true
+				end
+			end
+
+			local master = SPECIAL_MASTERS[npcName]
+			local mastered = false
+			if master then
+				local masterList = data.Mastering and data.Mastering[master.key]
+				if type(masterList) == "table" and table.find(masterList, master.id) then
+					mastered = true
+				end
+				if not mastered and tostring(data[master.key]) ~= master.id then
+					reqLocked = true
+				end
+			end
+
+			if mastered then
+				status = "Completed"
+			elseif reqLocked then
+				status = "Locked"
+			else
+				status = "Available"
+				stageData = npcTable["1"] :: QuestStage?
+				canComplete = stageData ~= nil
+					and IsTrainableQuest(stageData.Type, stageData.Details
+						and stageData.Details.Stats)
+			end
+		end
+
+		table.insert(items, {
+			npc = npcName,
+			status = status,
+			stageNum = stageNum,
+			totalStages = totalStages,
+			stageData = stageData,
+			progress = progress,
+			readyToTurnIn = readyToTurnIn,
+			canComplete = canComplete
+		})
+	end
+
+	return items
+end
+
+local function ClaimDailyQuests(): number
+	if claimingDaily then return 0 end
+	claimingDaily = true
+
+	local claimed = 0
+	local okRun, err = pcall(function()
+		SyncDailyQuests()
+
+		local data = PlayerDataClient.Data
+		local dailyData = data and data.DailyQuests
+		local savedQuests = type(dailyData) == "table" and dailyData.Quests
+
+		for id, q in dailyQuests do
+			if Library.Unloaded then break end
+			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
+				continue
+			end
+
+			local ok, ret = pcall(
+				GeneralFunction.InvokeServer,
+				GeneralFunction,
+				"FinishDailyQuest",
+				id
+			)
+			if ok and ret == 1 then
+				q.Finished = true
+				if type(savedQuests) == "table" and type(savedQuests[id]) == "table" then
+					savedQuests[id].Finished = true
+				end
+				SyncDailyClaimUI(id)
+				claimed += 1
+			end
+		end
+	end)
+
+	claimingDaily = false
+	if not okRun then
+		warn(err)
+	end
+
+	return claimed
+end
+
+local function ClaimWeeklyQuests(): number
+	if claimingWeekly then return 0 end
+	claimingWeekly = true
+
+	local claimed = 0
+	local okRun, err = pcall(function()
+		for id, q in weeklyQuests.Quests do
+			if Library.Unloaded then break end
+			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
+				continue
+			end
+
+			local ok, ret = pcall(
+				GeneralFunction.InvokeServer,
+				GeneralFunction,
+				"FinishWeeklyQuest",
+				id
+			)
+			if ok and ret == 1 then
+				q.Finished = true
+				SyncWeeklyClaimUI(id, q)
+				claimed += 1
+			end
+		end
+	end)
+
+	claimingWeekly = false
+	if not okRun then
+		warn(err)
+	end
+
+	return claimed
+end
+
+
+local function UpdateTrainingInfo(): ()
+	if not SetTrainingInfo then return end
+
+	local stat = Options.Stat.Value
+	local zone = TrainingGuideController.BestZones()[stat]
+
+	if zone and zone.locked then
+		zone = nil
+	end
+
+	local champion, _, _, championId = GetBestChampionForTraining(stat, zone ~= nil)
+	local zoneLine = FormatInfoLine(
+		"Zone",
+		zone and zone.areaName,
+		zone and TrainingGuideController.ColourOf(stat)
+	)
+	local championLine = FormatInfoLine(
+		"Champion",
+		GetChampionName(championId, champion),
+		champion and champion.RarityColor
+	)
+	SetTrainingInfo(zoneLine .. "\n" .. championLine)
+end
+
+local function UpdateUpgradeInfo(): ()
+	if not SetUpgradeInfo then return end
+
+	local selected = Options.UpgradeStats.Value
+	local lines: { string } = {}
+
+	for _, stat in UPGRADE_STATS do
+		if not selected[stat] then continue end
+		local info = GetStatUpgradeInfo(stat)
+		if not info then continue end
+
+		local multText = "x" .. ShortNumber.abr(info.multiplier)
+		local costText = string.format("%s %s", ShortNumber.abr(info.cost), info.currencyLabel)
+		local valueHtml = if info.atCap
+			then string.format(
+				'<font color="%s">%s</font> <font color="%s">MAX</font>',
+				COLOR_VALUE,
+				EscapeRichText(multText),
+				COLOR_SUCCESS
+			)
+			else string.format(
+				'<font color="%s">%s</font> <font color="%s">(%s)</font>',
+				if info.canAfford then COLOR_SUCCESS else COLOR_VALUE,
+				EscapeRichText(multText),
+				if info.canAfford then COLOR_LABEL else COLOR_MUTED,
+				EscapeRichText(costText)
+			)
+		table.insert(lines, FormatRichLine(stat, valueHtml))
+	end
+
+	SetUpgradeInfo(
+		if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil)
+	)
+end
+
 local function FormatStageProgress(
 	npcName: string,
 	stageData: QuestStage?,
@@ -1349,114 +1478,219 @@ local function FormatStageProgress(
 	)
 end
 
-local function GetNPCQuests(): { NPCQuest }
-	local items: { NPCQuest } = {}
-	local data = PlayerDataClient.Data
-	local savedQuests = data and data.Quests
-	if type(savedQuests) ~= "table" then
-		return items
-	end
+local function UpdateQuestInfo(): ()
+	if not SetQuestInfo then return end
 
-	for _, npcName in GetQuestNPCs() do
-		local npcTable = Quests.Quests[npcName]
-		if type(npcTable) ~= "table" then continue end
+	local selected = Options.QuestTarget.Value
+	local lines: { string } = {}
+	local totalNPCs = 0
+	local allCompleted = true
 
-		local totalStages = CountStages(npcTable)
-		local rawSaved = savedQuests[npcName]
-		local snapshot = npcProgress[npcName]
-		local status = "Locked"
-		local objectiveText = "Locked"
-		local stageNum = 0
-		local stageData: QuestStage? = nil
-		local progress: { number }? = nil
-		local readyToTurnIn = false
-		local canComplete = false
+	for _, item in GetNPCQuests() do
+		totalNPCs += 1
+		if item.status ~= "Completed" then
+			allCompleted = false
+		end
 
-		if type(rawSaved) == "table" or snapshot then
-			local rawStage = if type(rawSaved) == "table" then tonumber(rawSaved[1]) or 1 else 1
-			if snapshot and snapshot.Stage >= rawStage then
-				stageNum = snapshot.Stage
-				progress = snapshot.Progress
-				readyToTurnIn = snapshot.Finished
-					or (type(rawSaved) == "table" and rawStage == snapshot.Stage
-						and rawSaved[3] == true)
-			elseif type(rawSaved) == "table" then
-				stageNum = rawStage
-				progress = if type(rawSaved[2]) == "table" then rawSaved[2] else nil
-				readyToTurnIn = rawSaved[3] == true
+		if selected == "Auto" then
+			if item.status == "Completed" or item.status == "Locked" then
+				continue
 			end
+		elseif item.npc ~= selected then
+			continue
+		end
 
-			if stageNum > totalStages then
-				status = "Completed"
-				objectiveText = "Completed"
-			else
-				status = "Active"
-				stageData = npcTable[tostring(stageNum)] :: QuestStage?
-				canComplete = readyToTurnIn
-					or (stageData ~= nil
-						and IsTrainableQuest(stageData.Type, stageData.Details
-							and stageData.Details.Stats))
-
-				if readyToTurnIn then
-					objectiveText = string.format('<font color="%s">Turn In</font>', COLOR_SUCCESS)
-				else
-					objectiveText = FormatStageProgress(npcName, stageData, progress)
-				end
-			end
+		if item.status == "Completed" then
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Completed</font>', COLOR_SUCCESS)
+				)
+			)
+		elseif item.status == "Locked" then
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Locked</font>', COLOR_MUTED)
+				)
+			)
+		elseif item.status == "Available" then
+			local color = if item.canComplete then COLOR_AVAILABLE else COLOR_MUTED
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format('<font color="%s">Not Started</font>', color)
+				)
+			)
+		elseif item.readyToTurnIn then
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format(
+						'<font color="%s">Turn In</font> <font color="%s">(%d/%d)</font>',
+						COLOR_SUCCESS,
+						COLOR_MUTED,
+						item.stageNum,
+						item.totalStages
+					)
+				)
+			)
 		else
-			local reqLocked = false
-			local req = npcTable.Requirements
-			if type(req) == "table" and type(req.FinishQuest) == "table" then
-				local reqNPC = req.FinishQuest[1]
-				local reqStage = tonumber(req.FinishQuest[2]) or 0
-				local reqSaved = savedQuests[reqNPC]
-				if type(reqSaved) ~= "table" or (tonumber(reqSaved[1]) or 1) <= reqStage then
-					reqLocked = true
-				end
-			end
-
-			local master = SPECIAL_MASTERS[npcName]
-			local mastered = false
-			if master then
-				local masterList = data.Mastering and data.Mastering[master.key]
-				if type(masterList) == "table" and table.find(masterList, master.id) then
-					mastered = true
-				end
-				if not mastered and tostring(data[master.key]) ~= master.id then
-					reqLocked = true
-				end
-			end
-
-			if mastered then
-				status = "Completed"
-				objectiveText = "Completed"
-			elseif reqLocked then
-				status = "Locked"
-				objectiveText = "Locked"
-			else
-				status = "Available"
-				stageData = npcTable["1"] :: QuestStage?
-				canComplete = stageData ~= nil
-					and IsTrainableQuest(stageData.Type, stageData.Details
-						and stageData.Details.Stats)
-				objectiveText = "Not Started"
+			local color = if item.canComplete then COLOR_ACTIVE else COLOR_VALUE
+			table.insert(
+				lines,
+				FormatRichLine(
+					item.npc,
+					string.format(
+						'<font color="%s">%d/%d</font>',
+						color,
+						item.stageNum,
+						item.totalStages
+					)
+				)
+			)
+			if selected ~= "Auto" then
+				local progressText = FormatStageProgress(item.npc, item.stageData, item.progress)
+				local progressLine = if string.sub(progressText, 1, 1) == "\n"
+					then string.format(
+						'<font color="%s">Progress:</font>%s',
+						COLOR_LABEL,
+						progressText
+					)
+					else FormatRichLine("Progress", progressText)
+				table.insert(lines, progressLine)
 			end
 		end
 
-		table.insert(items, {
-			npc = npcName,
-			status = status,
-			objectiveText = objectiveText,
-			stageNum = stageNum,
-			totalStages = totalStages,
-			stageData = stageData,
-			progress = progress,
-			readyToTurnIn = readyToTurnIn,
-			canComplete = canComplete
-		})
+		if selected ~= "Auto" then
+			break
+		end
 	end
 
-	return items
+	if #lines == 0 then
+		if selected == "Auto" and totalNPCs > 0 and allCompleted then
+			SetQuestInfo(FormatRichLine(
+				"Quests",
+				string.format('<font color="%s">All Completed</font>', COLOR_SUCCESS)
+			))
+		else
+			SetQuestInfo(FormatInfoLine("Quests", nil))
+		end
+		return
+	end
+
+	SetQuestInfo(table.concat(lines, "\n"))
+end
+
+
+local origin: CFrame? = nil
+
+local function CaptureOrigin(maid, root: BasePart): ()
+	if origin then return end
+	origin = root.CFrame
+
+	maid.Origin = function()
+		-- Clear constraints before restoring CFrame (Maid cleanup order is arbitrary).
+		maid.AnchorPos = nil
+		maid.AnchorOri = nil
+
+		local target = origin
+		origin = nil
+		if not target then return end
+
+		local character = Players.LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local currentRoot = character and character:FindFirstChild("HumanoidRootPart")
+		if humanoid and humanoid.Health > 0 and currentRoot and currentRoot:IsA("BasePart") then
+			RequestStream(target.Position, true)
+			MoveRoot(currentRoot, humanoid, target)
+		end
+	end
+end
+
+local function RestoreOrigin(maid): ()
+	maid.Sword = nil
+	maid.Origin = nil
+end
+
+local function LeaveZone(maid, root: BasePart, humanoid: Humanoid): ()
+	local wasAnchored = maid.AnchorPos ~= nil or maid.AnchorOri ~= nil
+	maid.AnchorPos = nil
+	maid.AnchorOri = nil
+
+	if IsInDurabilityZone(root.Position) or (wasAnchored and origin ~= nil) then
+		CaptureOrigin(maid, root)
+		local safe = GetSafeCFrame(origin)
+		if safe then
+			RequestStream(safe.Position, true)
+			MoveRoot(root, humanoid, safe)
+		end
+	end
+end
+
+local function StepTraining(
+	maid,
+	root: BasePart,
+	humanoid: Humanoid,
+	stat: string,
+	allowZone: boolean,
+	dualSword: boolean
+): ()
+	if stat == "Sword" then
+		LeaveZone(maid, root, humanoid)
+		SetSword(maid, true)
+		EnsureChampion("Sword", false)
+		TrainStat("Sword")
+		return
+	end
+
+	if stat == "Durability" then
+		local zone = if allowZone then TrainingGuideController.BestZones().Durability else nil
+		if zone and zone.locked then
+			zone = nil
+		end
+
+		if zone then
+			CaptureOrigin(maid, root)
+			if not AnchorAt(maid, root, humanoid, zone.position) then return end
+
+			if dualSword then
+				SetSword(maid, true)
+				EnsureChampion("Durability", true)
+				TrainStat("Sword")
+			else
+				SetSword(maid, false)
+				EnsureChampion("Durability", false)
+			end
+			return
+		end
+
+		LeaveZone(maid, root, humanoid)
+		SetSword(maid, false)
+		EnsureChampion("Durability", false)
+		TrainStat("Durability")
+		return
+	end
+
+	SetSword(maid, false)
+	local zone = if allowZone then TrainingGuideController.BestZones()[stat] else nil
+	if zone and zone.locked then
+		zone = nil
+	end
+
+	if zone then
+		CaptureOrigin(maid, root)
+		if not AnchorAt(maid, root, humanoid, zone.position) then return end
+	else
+		LeaveZone(maid, root, humanoid)
+	end
+
+	EnsureChampion(stat, false)
+	TrainStat(stat)
 end
 
 local function InteractNPC(
@@ -1492,83 +1726,6 @@ local function InteractNPC(
 	pcall(DialogueModule.DisconnectButtons)
 	pcall(DialogueModule.ReturnFull)
 	return true
-end
-
-local function ClaimDailyQuests(): number
-	if claimingDaily then return 0 end
-	claimingDaily = true
-
-	local claimed = 0
-	local okRun, err = pcall(function()
-		SyncDailyQuests()
-
-		local data = PlayerDataClient.Data
-		local dailyData = data and data.DailyQuests
-		local savedQuests = type(dailyData) == "table" and dailyData.Quests
-
-		for id, q in dailyQuests do
-			if Library.Unloaded then break end
-			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
-				continue
-			end
-
-			local ok, ret = pcall(
-				GeneralFunction.InvokeServer,
-				GeneralFunction,
-				"FinishDailyQuest",
-				id
-			)
-			if ok and ret == 1 then
-				q.Finished = true
-				if type(savedQuests) == "table" and type(savedQuests[id]) == "table" then
-					savedQuests[id].Finished = true
-				end
-				SyncDailyClaimUI(id)
-				claimed += 1
-			end
-		end
-	end)
-
-	claimingDaily = false
-	if not okRun then
-		warn(err)
-	end
-
-	return claimed
-end
-
-local function ClaimWeeklyQuests(): number
-	if claimingWeekly then return 0 end
-	claimingWeekly = true
-
-	local claimed = 0
-	local okRun, err = pcall(function()
-		for id, q in weeklyQuests.Quests do
-			if Library.Unloaded then break end
-			if q.Finished or not IsQuestComplete(q.Type, q.Stats, q.Goal, q.Current) then
-				continue
-			end
-
-			local ok, ret = pcall(
-				GeneralFunction.InvokeServer,
-				GeneralFunction,
-				"FinishWeeklyQuest",
-				id
-			)
-			if ok and ret == 1 then
-				q.Finished = true
-				SyncWeeklyClaimUI(id, q)
-				claimed += 1
-			end
-		end
-	end)
-
-	claimingWeekly = false
-	if not okRun then
-		warn(err)
-	end
-
-	return claimed
 end
 
 local function StepQuest(
@@ -1635,177 +1792,6 @@ local function StepQuest(
 	return true
 end
 
-
-local function UpdateTrainingInfo(): ()
-	if not SetTrainingInfo then return end
-
-	local stat = Options.Stat.Value
-	local zone = TrainingGuideController.BestZones()[stat]
-
-	if zone and zone.locked then
-		zone = nil
-	end
-
-	local champion, _, _, championId = GetBestChampionForTraining(stat, zone ~= nil)
-	local zoneLine = FormatInfoLine(
-		"Zone",
-		zone and zone.areaName,
-		zone and TrainingGuideController.ColourOf(stat)
-	)
-	local championLine = FormatInfoLine(
-		"Champion",
-		GetChampionName(championId, champion),
-		champion and champion.RarityColor
-	)
-	SetTrainingInfo(zoneLine .. "\n" .. championLine)
-end
-
-local function UpdateUpgradeInfo(): ()
-	if not SetUpgradeInfo then return end
-
-	local selected = Options.UpgradeStats.Value
-	local lines: { string } = {}
-
-	for _, stat in UPGRADE_STATS do
-		if not selected[stat] then continue end
-		local info = GetStatUpgradeInfo(stat)
-		if not info then continue end
-
-		local multText = "x" .. ShortNumber.abr(info.multiplier)
-		local costText = string.format("%s %s", ShortNumber.abr(info.cost), info.currencyLabel)
-		local valueHtml = if info.atCap
-			then string.format(
-				'<font color="%s">%s</font> <font color="%s">MAX</font>',
-				COLOR_VALUE,
-				EscapeRichText(multText),
-				COLOR_SUCCESS
-			)
-			else string.format(
-				'<font color="%s">%s</font> <font color="%s">(%s)</font>',
-				if info.canAfford then COLOR_SUCCESS else COLOR_VALUE,
-				EscapeRichText(multText),
-				if info.canAfford then COLOR_LABEL else COLOR_MUTED,
-				EscapeRichText(costText)
-			)
-		table.insert(lines, FormatRichLine(stat, valueHtml))
-	end
-
-	SetUpgradeInfo(
-		if #lines > 0 then table.concat(lines, "\n") else FormatInfoLine("Upgrades", nil)
-	)
-end
-
-local function UpdateQuestInfo(): ()
-	if not SetQuestInfo then return end
-
-	local selected = Options.QuestTarget.Value
-	local lines: { string } = {}
-	local totalNPCs = 0
-	local allCompleted = true
-
-	for _, item in GetNPCQuests() do
-		totalNPCs += 1
-		if item.status ~= "Completed" then
-			allCompleted = false
-		end
-
-		if selected == "Auto" then
-			if item.status == "Completed" or item.status == "Locked" then
-				continue
-			end
-		elseif item.npc ~= selected then
-			continue
-		end
-
-		if item.status == "Completed" then
-			table.insert(
-				lines,
-				FormatRichLine(
-					item.npc,
-					string.format('<font color="%s">Completed</font>', COLOR_SUCCESS)
-				)
-			)
-		elseif item.status == "Locked" then
-			table.insert(
-				lines,
-				FormatRichLine(
-					item.npc,
-					string.format('<font color="%s">Locked</font>', COLOR_MUTED)
-				)
-			)
-		elseif item.status == "Available" then
-			local color = if item.canComplete then COLOR_ACTION else COLOR_MUTED
-			table.insert(
-				lines,
-				FormatRichLine(
-					item.npc,
-					string.format('<font color="%s">Not Started</font>', color)
-				)
-			)
-		elseif item.readyToTurnIn then
-			table.insert(
-				lines,
-				FormatRichLine(
-					item.npc,
-					string.format(
-						'<font color="%s">Turn In</font> <font color="%s">(%d/%d)</font>',
-						COLOR_SUCCESS,
-						COLOR_MUTED,
-						item.stageNum,
-						item.totalStages
-					)
-				)
-			)
-			if selected ~= "Auto" then
-				table.insert(lines, FormatRichLine("Progress", item.objectiveText))
-			end
-		else
-			local color = if item.canComplete then COLOR_ACTION else COLOR_VALUE
-			table.insert(
-				lines,
-				FormatRichLine(
-					item.npc,
-					string.format(
-						'<font color="%s">%d/%d</font>',
-						color,
-						item.stageNum,
-						item.totalStages
-					)
-				)
-			)
-			if selected ~= "Auto" then
-				local progressLine = if string.sub(item.objectiveText, 1, 1) == "\n"
-					then string.format(
-						'<font color="%s">Progress:</font>%s',
-						COLOR_LABEL,
-						item.objectiveText
-					)
-					else FormatRichLine("Progress", item.objectiveText)
-				table.insert(lines, progressLine)
-			end
-		end
-
-		if selected ~= "Auto" then
-			break
-		end
-	end
-
-	if #lines == 0 then
-		if selected == "Auto" and totalNPCs > 0 and allCompleted then
-			SetQuestInfo(FormatRichLine(
-				"Quests",
-				string.format('<font color="%s">All Completed</font>', COLOR_SUCCESS)
-			))
-		else
-			SetQuestInfo(FormatInfoLine("Quests", nil))
-		end
-		return
-	end
-
-	SetQuestInfo(table.concat(lines, "\n"))
-end
-
-
 local function StopOtherWorkers(active: string): ()
 	Elevate()
 	for _, name in EXCLUSIVE_WORKERS do
@@ -1836,6 +1822,7 @@ local function WatchCharacter(maid): ()
 		end
 	end)
 end
+
 
 local Trainer = Library.Maid.new()
 
@@ -2193,6 +2180,7 @@ Training:AddBlank(3)
 SetTrainingInfo = CreateInfoLabel(Training)
 
 Training:AddDivider()
+AddSubheader(Training, "MULTIPLIER UPGRADES")
 
 Training:AddDropdown("UpgradeStats", {
 	Values = UPGRADE_STATS,
@@ -2210,6 +2198,7 @@ Training:AddToggle("UpgradeStat", {
 
 Training:AddBlank(3)
 SetUpgradeInfo = CreateInfoLabel(Training)
+
 
 local QuestsBox = Tabs.Main:AddRightGroupbox("QUESTS")
 
@@ -2363,7 +2352,6 @@ Library:OnCharacter(function(character, CharacterMaid)
 	end))
 end)
 
-
 Library:Spawn(function()
 	local ok, fetched = pcall(GeneralFunction.InvokeServer, GeneralFunction, "GetWeeklyQuests")
 	if
@@ -2511,6 +2499,7 @@ Library:Spawn(function()
 	Maid:GiveTask(npcs.ChildAdded:Connect(SyncQuestTargets))
 	Maid:GiveTask(npcs.ChildRemoved:Connect(SyncQuestTargets))
 end)
+
 
 Library:Loop(0.4, function()
 	UpdateTrainingInfo()
